@@ -10,6 +10,14 @@ export type FeatureKey = keyof typeof FEATURE_DEFAULTS;
 export const FEATURE_META_KEYS = ["label", "description", "fieldHelp", "defaultEnabled"] as const;
 
 export const FEATURE_DEFAULTS = {
+  platform: {
+    label: "Включить платформу",
+    description: "Общий доступ к терминалу. Если выключить, графики станут недоступны всем, включая администраторов.",
+  },
+  platformPublicAccess: {
+    label: "Разрешить доступ обычным пользователям",
+    description: "Если выключить, открывать включённую платформу смогут только администраторы. Ссылка исчезнет с главной и из кабинетов обычных пользователей.",
+  },
   exitEfficiency: {
     label: "Exit efficiency (MFE/MAE aggregate)",
     description:

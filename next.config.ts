@@ -21,6 +21,8 @@ const CSP = [
   "object-src 'none'",
 ].join("; ");
 
+const marketCsp = CSP.replace("connect-src ", "connect-src https://data-api.binance.vision https://fapi.binance.com https://api.bybit.com wss://data-stream.binance.vision wss://fstream.binance.com wss://stream.bybit.com ");
+
 const nextConfig: NextConfig = {
   // ccxt is a large server-only library that ships CJS/optional deps the
   // bundler cannot resolve (e.g. protobufjs). Keep it external so it is
@@ -35,6 +37,9 @@ const nextConfig: NextConfig = {
   // Базовые security-заголовки на все ответы. Полный CSP не включаем: Next
   // использует inline-скрипты, а на страницах живут виджеты Turnstile и Google
   // Sign-In — строгая политика требует nonce-инфраструктуры (отдельная задача).
+  async rewrites() {
+    return { beforeFiles: [{ source: "/", has: [{ type: "host", value: "platform\\.tradingstat\\.ru" }], destination: "/platform" }] };
+  },
   async headers() {
     return [
       {
@@ -53,6 +58,15 @@ const nextConfig: NextConfig = {
           // (Tailscale Funnel / Cloudflare), заголовок закрепляет это в браузере.
           { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
         ],
+      },
+      {
+        source: "/platform",
+        headers: [{ key: "Content-Security-Policy", value: marketCsp }],
+      },
+      {
+        source: "/",
+        has: [{ type: "host", value: "platform\\.tradingstat\\.ru" }],
+        headers: [{ key: "Content-Security-Policy", value: marketCsp }],
       },
     ];
   },

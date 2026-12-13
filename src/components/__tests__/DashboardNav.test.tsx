@@ -32,6 +32,29 @@ describe("DashboardNav", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [false, false, true, true, true],
+    [false, true, true, true, false],
+    [false, false, true, false, false],
+    [true, false, true, false, true],
+    [true, false, false, true, false],
+  ])("opens platform from Service according to access flags (%s,%s,%s,%s)", async (isAdmin, demo, enabled, users, visible) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => ({ value: { enabled: url.endsWith("=platform") ? enabled : url.endsWith("=platformPublicAccess") ? users : true } }),
+    })));
+    await act(async () => { render(<DashboardNav email="test@example.com" isAdmin={isAdmin} demo={demo} />); });
+    expect(screen.queryByText("nav.platform")).toBeNull();
+    const service = screen.queryByText("nav.service");
+    if (service) await userEvent.click(service);
+    const link = screen.queryByText("nav.platform")?.closest("a");
+    if (visible) {
+      expect(link).toHaveAttribute("href", "/platform");
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    } else expect(link).toBeFalsy();
+  });
+
   it("renders the brand, user email and core nav links", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });

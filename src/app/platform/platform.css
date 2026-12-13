@@ -1,0 +1,1500 @@
+.ts-terminal {
+  --bg: #101722;
+  --control: #182233;
+  --line: #253146;
+  --text: #e3eaf5;
+  --dim: #92a3bf;
+  --active: #213a62;
+  --brand: #79abff;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    13px var(--font-manrope),
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  color-scheme: dark;
+}
+.ts-terminal.ts-light {
+  --bg: white;
+  --control: #f2f6fa;
+  --line: #dde4ee;
+  --text: #18233a;
+  --dim: #53657c;
+  --active: #e1eeff;
+  --brand: #2460c9;
+  color-scheme: light;
+}
+.ts-terminal
+  :is(
+    header,
+    footer,
+    label,
+    .ts-options,
+    .ts-studies,
+    .ts-panel,
+    .ts-hint,
+    .ts-logo,
+    aside > div:not(.ts-list),
+    .ts-list > div
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.ts-terminal :is(header, footer, .ts-studies, .ts-hint) {
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  flex: none;
+  scrollbar-width: thin;
+}
+.ts-terminal header {
+  height: 54px;
+}
+.ts-terminal .ts-logo {
+  font-size: 17px;
+  font-weight: 800;
+  margin-right: 14px;
+  letter-spacing: -0.7px;
+}
+.ts-logo svg {
+  color: var(--brand);
+}
+.ts-terminal button,
+.ts-terminal select,
+.ts-terminal input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  height: 30px;
+  padding: 0 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font: inherit;
+  color: inherit;
+}
+.ts-terminal button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.ts-terminal button:enabled:hover,
+.ts-terminal select,
+.ts-terminal input {
+  background: var(--control);
+}
+.ts-terminal input {
+  cursor: text;
+  border-color: var(--line);
+}
+.ts-terminal button[aria-pressed="true"],
+.ts-terminal .active {
+  color: var(--brand);
+  background: var(--active);
+}
+.ts-terminal button svg {
+  max-width: 18px;
+}
+.ts-spacer {
+  flex: 1;
+}
+.ts-terminal .gain {
+  color: #13b398;
+}
+.ts-terminal .loss {
+  color: #f25870;
+}
+.ts-terminal .ts-options,
+.ts-terminal footer,
+.ts-terminal small,
+.ts-terminal .ts-ohlc {
+  color: var(--dim);
+  font-size: 12px;
+}
+.ts-terminal .ts-options {
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.ts-terminal .ts-frame {
+  padding-inline: 6px;
+}
+@media (max-width: 1350px) {
+  .ts-terminal .ts-frame {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 980px) {
+  .ts-terminal .ts-options {
+    flex: 1 1 0;
+  }
+  .ts-terminal header > .ts-spacer {
+    display: none;
+  }
+}
+.ts-body {
+  min-height: 0;
+  display: flex;
+  flex: 1;
+  position: relative;
+}
+.ts-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 5px;
+  border-right: 1px solid var(--line);
+  overflow: auto;
+}
+.ts-tools button {
+  height: 35px;
+}
+.ts-plots {
+  position: relative;
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  background: var(--line);
+  gap: 1px;
+  overflow: auto;
+  --chart-width: 140px;
+  --chart-height: 110px;
+  scrollbar-width: thin;
+}
+.ts-plots[data-count="1"] {
+  --chart-width: 0px;
+  --chart-height: 0px;
+}
+.ts-plots section {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  background: var(--bg);
+  overflow: hidden;
+  position: relative;
+  padding: 3px 6px;
+  text-shadow:
+    0 0 3px var(--bg),
+    0 0 5px var(--bg);
+}
+.ts-panel,
+.ts-terminal .ts-camera,
+.ts-ohlc {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+.ts-panel button,
+.ts-terminal .ts-camera,
+.ts-placeholder {
+  pointer-events: auto;
+}
+.ts-terminal .ts-panel {
+  gap: 2px;
+  max-width: calc(100% - 25px);
+  flex-wrap: wrap;
+}
+.ts-terminal .ts-panel button,
+.ts-terminal .ts-camera {
+  height: 24px;
+  padding-inline: 4px;
+  text-shadow: inherit;
+}
+.ts-terminal .ts-camera {
+  order: 1;
+  color: var(--dim);
+}
+.ts-interval,
+.ts-venue {
+  color: var(--dim);
+  padding-inline: 3px;
+  font-size: 12px;
+}
+.ts-ohlc {
+  order: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  padding-inline: 4px;
+  font:
+    11px/16px var(--font-geist-mono),
+    monospace;
+  white-space: nowrap;
+}
+.ts-chart {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  overflow: hidden;
+  touch-action: none;
+  pointer-events: auto;
+  text-shadow: none;
+}
+.ts-placeholder {
+  margin: auto;
+  padding: 16px;
+  text-align: center;
+  color: var(--dim);
+}
+.ts-terminal aside {
+  width: 292px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  padding-top: 8px;
+}
+.ts-terminal aside > div:not(.ts-list) {
+  justify-content: space-between;
+  margin: 0 6px;
+}
+.ts-terminal aside > select {
+  margin: 8px 12px 0;
+}
+.ts-terminal aside > input {
+  margin: 8px 12px;
+}
+.ts-terminal .ts-sort {
+  color: var(--dim);
+  font-size: 11px;
+}
+.ts-list {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  flex: 1;
+}
+.ts-list > div {
+  border-top: 1px solid var(--line);
+  padding: 3px 6px;
+}
+.ts-list > div button:first-child {
+  padding: 4px;
+  color: var(--dim);
+  background: transparent;
+}
+.ts-list > div button[aria-pressed="true"] {
+  color: #e9ac47;
+}
+.ts-list > div button:last-child {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  font-size: 12px;
+}
+.ts-list b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ts-list span {
+  margin-left: auto;
+  text-align: right;
+  font-family: var(--font-geist-mono), monospace;
+}
+.ts-list small {
+  display: block;
+  font-size: 10px;
+}
+.ts-list span:last-child {
+  min-width: 59px;
+  margin-left: 4px;
+}
+.ts-terminal footer {
+  min-height: 36px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+.ts-terminal footer button {
+  font-size: 11px;
+  height: 24px;
+  background: var(--control);
+}
+.ts-terminal .ts-message,
+.ts-hint {
+  background: var(--active);
+  color: var(--brand);
+}
+@media (max-width: 760px) {
+  .ts-terminal header {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 4px;
+  }
+  .ts-terminal .ts-logo {
+    font-size: 0;
+    margin: 0;
+    gap: 0;
+  }
+  .ts-terminal header > button {
+    padding: 4px;
+  }
+  .ts-terminal aside {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 10;
+    box-shadow: -10px 0 32px #0003;
+  }
+  .ts-tools {
+    padding: 5px 1px;
+  }
+}
+@media (max-width: 760px) {
+  .ts-terminal .ts-studies {
+    flex-wrap: wrap;
+  }
+}
+.ts-terminal .ts-filters {
+  padding: 0 6px 6px;
+}
+.ts-terminal .ts-filters :is(input, select) {
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+}
+.ts-plots section[hidden] {
+  display: none;
+}
+.ts-plots section[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  border: 1px solid var(--brand);
+}
+.ts-object {
+  display: inline-flex;
+  align-items: center;
+  background: var(--control);
+  border-radius: 6px;
+}
+.ts-terminal .ts-object button {
+  padding: 3px 6px;
+}
+.ts-terminal .ts-tools button {
+  flex-shrink: 0;
+}
+.ts-terminal .ts-hint input {
+  width: 260px;
+}
+.ts-terminal .ts-studies input[type="color"] {
+  width: 38px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.ts-terminal .ts-layout-trigger {
+  background: var(--control);
+  color: var(--text);
+  margin: 0 4px;
+  gap: 7px;
+}
+.ts-layout-menu {
+  position: fixed;
+  z-index: 90;
+  width: min(418px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 14px 40px #0005;
+}
+.ts-layout-menu strong {
+  display: block;
+  font-size: 13px;
+  margin: 2px 6px 10px;
+}
+.ts-layout-row {
+  display: grid;
+  grid-template-columns: 20px repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+  text-align: center;
+  padding: 2px 0;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+}
+.ts-terminal .ts-layout-row button {
+  height: 30px;
+  width: 100%;
+  padding: 5px;
+  justify-content: center;
+}
+.ts-terminal .ts-layout-row button[aria-pressed="true"] {
+  border-color: var(--brand);
+}
+.ts-mini-grid {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  gap: 2px;
+}
+.ts-mini-grid.dense {
+  gap: 1px;
+}
+.ts-mini-grid.dense > span {
+  border: none;
+  background: currentColor;
+  opacity: 0.8;
+}
+.ts-mini-grid > span {
+  border: 1.3px solid currentColor;
+  border-radius: 1.5px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.ts-layout-trigger .ts-mini-grid {
+  width: 23px;
+  height: 18px;
+}
+@container (max-width: 450px) {
+  .ts-terminal .ts-ohlc {
+    font-size: 10px;
+    column-gap: 6px;
+  }
+}
+@container (max-width: 300px) {
+  .ts-venue {
+    display: none;
+  }
+  .ts-terminal .ts-panel {
+    gap: 0;
+  }
+  .ts-terminal .ts-panel button,
+  .ts-terminal .ts-camera {
+    padding-inline: 2px;
+  }
+}
+.ts-chart::after {
+  z-index: 3;
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: 0;
+  bottom: var(--time-height, 0px);
+  left: var(--cursor-x, -2px);
+  width: 1px;
+  background: repeating-linear-gradient(
+    to bottom,
+    #9598a1 0 6px,
+    transparent 6px 12px
+  );
+}
+
+.ts-layout-patterns {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  min-height: 80px;
+}
+.ts-link-options {
+  display: grid;
+  white-space: normal;
+  flex: none;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.ts-layout-menu .ts-link-options strong {
+  display: block;
+  color: var(--dim);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 4px 6px 6px;
+}
+.ts-terminal .ts-link-options button {
+  width: 100%;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--text);
+  height: 31px;
+}
+.ts-link-options button span {
+  width: 30px;
+  height: 17px;
+  border-radius: 20px;
+  background: var(--line);
+  padding: 2px;
+}
+.ts-link-options button span::before {
+  display: block;
+  content: "";
+  width: 13px;
+  height: 13px;
+  background: var(--dim);
+  border-radius: 50%;
+}
+.ts-link-options button[aria-checked="true"] span {
+  background: var(--brand);
+}
+.ts-link-options button[aria-checked="true"] span::before {
+  background: var(--bg);
+  transform: translateX(13px);
+}
+.ts-terminal .ts-instrument {
+  font-size: 12px;
+  font-weight: 700;
+  max-width: 125px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  padding: 0 3px;
+  height: 24px;
+}
+@container (max-width: 210px) {
+  .ts-terminal .ts-instrument {
+    max-width: 62px;
+    font-size: 10px;
+  }
+}
+.ts-style-menu {
+  position: fixed;
+  z-index: 90;
+  width: min(256px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px #0005;
+}
+.ts-terminal .ts-style-menu button {
+  display: flex;
+  width: 100%;
+  height: 34px;
+  gap: 12px;
+  font-size: 13px;
+}
+.ts-style-menu .ts-group-start {
+  margin-top: 10px;
+  position: relative;
+}
+.ts-group-start::before {
+  content: "";
+  position: absolute;
+  inset: -6px 0 auto;
+  border-top: 1px solid var(--line);
+}
+.ts-style-menu button svg:nth-child(2) {
+  margin-left: auto;
+}
+
+.ts-config {
+  margin: auto;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 20px 80px #0007;
+  width: min(770px, calc(100vw - 20px));
+  height: min(590px, calc(100dvh - 24px));
+  max-width: none;
+  max-height: none;
+}
+.ts-config[open] {
+  display: flex;
+  flex-direction: column;
+}
+.ts-config::backdrop {
+  background: #03071280;
+}
+.ts-config-head,
+.ts-config-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  flex: none;
+}
+.ts-config-head {
+  border-bottom: 1px solid var(--line);
+}
+.ts-config-head h2 {
+  font-size: 19px;
+  font-weight: 700;
+}
+.ts-config-head button {
+  margin-left: auto;
+}
+.ts-config-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.ts-config-nav {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 10px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+.ts-terminal .ts-config-nav button {
+  height: 38px;
+  gap: 10px;
+  padding-inline: 12px;
+}
+.ts-config-fields {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 24px;
+  scrollbar-width: thin;
+}
+.ts-config-fields h3 {
+  color: var(--dim);
+  font-size: 11px;
+  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  margin: 18px 0 6px;
+}
+.ts-config-fields h3:first-child {
+  margin-top: 0;
+}
+.ts-terminal .ts-config-fields label {
+  white-space: normal;
+  min-height: 42px;
+  gap: 12px;
+  line-height: 1.45;
+}
+.ts-config-fields p {
+  color: var(--dim);
+  margin-top: 14px;
+}
+.ts-terminal .ts-config-fields :is(select, input:not([type="checkbox"])) {
+  margin-left: auto;
+  width: 185px;
+  max-width: 60%;
+}
+.ts-terminal .ts-config-fields input[type="checkbox"] {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  cursor: pointer;
+  accent-color: var(--brand);
+}
+.ts-terminal .ts-config-fields input[type="color"] {
+  width: 46px;
+  cursor: pointer;
+  padding: 1px 3px;
+}
+.ts-config-actions {
+  border-top: 1px solid var(--line);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.ts-terminal .ts-config-actions button {
+  height: 34px;
+  border-color: var(--line);
+  padding-inline: 13px;
+}
+.ts-config-actions button:first-child {
+  margin-right: auto;
+  color: var(--dim);
+}
+.ts-terminal .ts-config-actions .ts-confirm {
+  background: #2862cb;
+  color: white;
+}
+.ts-terminal .ts-config-actions .ts-confirm:hover {
+  background: #3575e6;
+}
+@media (max-width: 650px) {
+  .ts-config-body {
+    flex-direction: column;
+  }
+  .ts-config-nav {
+    flex-direction: row;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 6px;
+    scrollbar-width: thin;
+  }
+  .ts-config-fields {
+    padding: 10px 12px;
+  }
+  .ts-config-head,
+  .ts-config-actions {
+    padding: 8px;
+    gap: 5px;
+  }
+  .ts-terminal .ts-config-actions button {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .ts-terminal .ts-config-fields label {
+    min-height: 38px;
+    gap: 8px;
+  }
+}
+.ts-divider {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.ts-divider[aria-orientation="horizontal"] {
+  inset: auto 0 -6px;
+  height: 11px;
+  cursor: row-resize;
+}
+.ts-divider[aria-orientation="vertical"] {
+  inset: 0 -6px 0 auto;
+  width: 11px;
+  cursor: col-resize;
+}
+.ts-divider::before,
+.ts-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  background: var(--dim);
+  border-radius: 3px;
+}
+.ts-divider::before {
+  opacity: 0;
+}
+.ts-divider[aria-orientation="horizontal"]::before {
+  height: 2px;
+}
+.ts-divider[aria-orientation="vertical"]::before {
+  width: 2px;
+}
+.ts-divider[aria-orientation="horizontal"]::after {
+  width: 32px;
+  height: 4px;
+}
+.ts-divider[aria-orientation="vertical"]::after {
+  width: 4px;
+  height: 32px;
+}
+.ts-divider:is(:hover, :active, :focus-visible)::before,
+.ts-divider:is(:hover, :active, :focus-visible)::after {
+  opacity: 1;
+  background: var(--brand);
+}
+.ts-chart-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 12px;
+  flex: none;
+}
+.ts-chart-actions > a {
+  display: flex;
+  padding: 7px;
+  align-items: center;
+}
+.ts-chart-actions > a:hover {
+  color: var(--text);
+}
+@media (max-width: 1180px) {
+  .ts-terminal .ts-logo {
+    font-size: 0;
+    margin-right: 0;
+    gap: 0;
+  }
+  .ts-terminal header {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+  .ts-terminal header > button,
+  .ts-chart-actions > button {
+    padding-inline: 4px;
+  }
+  .ts-chart-actions {
+    margin-left: 5px;
+    padding-left: 5px;
+  }
+}
+@media (max-width: 980px) {
+  .ts-terminal header {
+    flex-wrap: wrap;
+    height: auto;
+  }
+  .ts-chart-actions {
+    order: 1;
+    flex: 0 0 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+}
+@media (max-width: 420px) {
+  .ts-chart-actions {
+    gap: 1px;
+  }
+  .ts-terminal .ts-chart-actions > button {
+    padding-inline: 3px;
+    gap: 3px;
+  }
+  .ts-chart-actions > a {
+    padding: 4px;
+  }
+}
+.ts-price-actions {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+.ts-terminal .ts-price-plus {
+  position: absolute;
+  left: calc(var(--plus-x, -100px) - 22px);
+  top: calc(var(--plus-y, 0px) - 11px);
+  border-radius: 4px;
+  padding: 2px;
+  height: 22px;
+  width: 22px;
+  color: white;
+  background: #435475;
+  pointer-events: auto;
+}
+[data-price-axis] .ts-price-plus::after,
+.ts-price-plus:hover::after,
+.ts-price-plus[aria-expanded="true"]::after {
+  content: var(--plus-label);
+  position: absolute;
+  left: 100%;
+  background: #435475;
+  padding: 2px 4px;
+  pointer-events: none;
+  font-size: 11px;
+}
+.ts-terminal .ts-price-plus svg {
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+.ts-plots
+  section:not(:hover)
+  .ts-price-actions[data-open="false"]:not(:focus-within)
+  .ts-price-plus {
+  visibility: hidden;
+}
+.ts-price-menu {
+  position: absolute;
+  pointer-events: auto;
+  display: grid;
+  max-height: calc(100% - 4px);
+  overflow: auto;
+  width: min(360px, 100% - 4px);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 6px 20px #0006;
+  padding: 5px;
+}
+.ts-terminal .ts-price-menu button {
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  min-height: 38px;
+  font-size: 12px;
+}
+.ts-price-menu svg {
+  flex: none;
+}
+.ts-save-error {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 200;
+  background: #722e38;
+  color: white;
+  padding: 10px;
+}
+.ts-save-error button {
+  margin-left: 16px;
+  text-decoration: underline;
+}
+.ts-terminal .ts-tools {
+  flex: 0 0 46px;
+  gap: 3px;
+  padding: 5px 0;
+  scrollbar-width: none;
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--text);
+}
+.ts-tools hr {
+  width: 30px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+}
+.ts-tool-slot {
+  display: flex;
+  position: relative;
+  width: 100%;
+  justify-content: center;
+}
+.ts-terminal .ts-tools > button,
+.ts-terminal .ts-tool-slot > button:first-child {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.ts-terminal :is(.ts-tools, .ts-palette) button svg {
+  max-width: 21px;
+  stroke-width: 1.45;
+}
+.ts-terminal .ts-tool-slot .ts-tool-more {
+  position: absolute;
+  height: 30px;
+  right: 0;
+  width: 10px;
+  padding: 0;
+  opacity: 0.5;
+}
+.ts-terminal .ts-tool-slot:hover .ts-tool-more,
+.ts-terminal .ts-tool-more[aria-expanded="true"] {
+  opacity: 1;
+  background: var(--control);
+}
+.ts-terminal .ts-tools .ts-fav-toggle {
+  margin-top: auto;
+  position: sticky;
+  bottom: 0;
+  background: var(--control);
+}
+.ts-terminal .ts-tools > button[aria-pressed="true"],
+.ts-terminal .ts-tool-slot > button[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--text);
+}
+.ts-draw-menu,
+.ts-palette {
+  background: color-mix(in srgb, var(--bg) 97%, transparent);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 6px 24px #0006;
+  backdrop-filter: blur(8px);
+}
+.ts-draw-menu {
+  position: fixed;
+  z-index: 101;
+  width: min(316px, calc(100vw - 54px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  scrollbar-width: thin;
+}
+.ts-draw-menu h4 {
+  padding: 9px 7px 5px;
+  color: var(--dim);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+.ts-draw-menu > div + div {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+}
+.ts-tool-entry {
+  display: flex;
+  align-items: center;
+}
+.ts-terminal .ts-tool-choice {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 10px;
+  height: auto;
+  min-height: 33px;
+  white-space: normal;
+  text-align: left;
+  width: 100%;
+  padding: 5px 7px;
+}
+.ts-tool-choice svg {
+  flex: none;
+}
+.ts-tool-choice kbd {
+  font-size: 11px;
+  color: var(--dim);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.ts-terminal .ts-tool-pin {
+  opacity: 0.35;
+}
+.ts-terminal .ts-tool-pin[aria-pressed="true"],
+.ts-terminal .ts-tool-pin:hover {
+  background: none;
+  color: var(--text);
+  opacity: 1;
+}
+.ts-draw-confirm {
+  left: 48px;
+  bottom: 52px;
+}
+.ts-palette {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  top: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px;
+  width: max-content;
+  max-width: calc(100% - 104px);
+}
+.ts-palette > div {
+  display: flex;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.ts-terminal .ts-palette button {
+  width: 30px;
+  height: 29px;
+  justify-content: center;
+  padding: 0;
+}
+.ts-terminal .ts-palette .ts-grip {
+  width: 19px;
+  color: var(--dim);
+  cursor: grab;
+  touch-action: none;
+}
+.ts-terminal .ts-palette .ts-grip:active {
+  cursor: grabbing;
+}
+.ts-palette button[aria-pressed="true"] {
+  background: none;
+  color: var(--brand);
+}
+@media (max-width: 760px) {
+  .ts-palette {
+    left: 50px;
+    transform: none;
+    max-width: calc(100% - 56px);
+    top: 65px;
+  }
+  .ts-terminal .ts-tool-more {
+    min-width: 13px;
+  }
+}
+.ts-chart[data-cursor="Указатель"]::after {
+  display: none;
+}
+.ts-chart[data-cursor="Указатель"] * {
+  cursor: default !important;
+}
+.ts-chart[data-cursor="Ластик"] * {
+  cursor: cell !important;
+}
+.ts-chart[data-cursor="Увеличение"] * {
+  cursor: zoom-in !important;
+}
+.ts-chart[data-snapped]::before,
+.ts-chart:is(
+    [data-cursor="Точка"],
+    [data-cursor="Магия"],
+    [data-cursor="Демонстрация"]
+  ):hover::before {
+  content: "";
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  left: var(--pointer-x, -100px);
+  top: var(--pointer-y, -100px);
+  transform: translate(-50%, -50%);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+.ts-chart[data-snapped]::before {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+  border: 2px solid var(--brand);
+  box-shadow: 0 0 0 1px var(--bg);
+}
+.ts-chart[data-snapped] canvas {
+  cursor: default !important;
+}
+.ts-chart[data-cursor="Демонстрация"]:hover::before {
+  width: 26px;
+  height: 26px;
+  background: #ffbc3355;
+  border: 1px solid #efb538;
+}
+.ts-chart[data-cursor="Магия"]:hover::before {
+  background: white;
+  box-shadow:
+    0 0 7px 5px #8e51ff,
+    0 0 21px 10px #389bff;
+}
+.ts-price-notices {
+  position: fixed;
+  z-index: 90;
+  bottom: 16px;
+  right: 16px;
+  width: min(384px, calc(100vw - 32px));
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+.ts-price-notice {
+  --tone: var(--brand);
+  pointer-events: auto;
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-right: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: 0 16px 46px -12px #000b;
+}
+.ts-price-notice[data-fired="true"] {
+  --tone: #e6a334;
+}
+.ts-price-notice > svg {
+  color: var(--tone);
+  width: 52px;
+  height: 100%;
+  padding: 14px;
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+.ts-price-notice > div:first-of-type {
+  padding: 12px 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ts-price-notice small {
+  color: var(--dim);
+}
+.ts-price-notice .toast-life {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--tone);
+}
+
+/* The selected drawing floats above the plot without changing its size. */
+.ts-drawing-editor {
+  --surface: #121214;
+  --edge: #303033;
+  --ink: #c4c4c8;
+  --over: #303033;
+  --muted: #929298;
+  font:
+    12px/1.35 var(--font-manrope),
+    sans-serif;
+}
+.ts-light .ts-drawing-editor {
+  --surface: #fff;
+  --edge: #dfdfdf;
+  --ink: #26262a;
+  --over: #f0f0f1;
+  --muted: #65656a;
+}
+.ts-edit-bar,
+.ts-edit-menu,
+.ts-properties {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--edge) 66%, transparent);
+  border-radius: 8px;
+  box-shadow:
+    0 3px 14px #0005,
+    0 1px 3px #0005;
+  position: fixed;
+  z-index: 80;
+  max-width: calc(100vw - 10px);
+  max-height: calc(100dvh - 10px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ts-edit-bar {
+  display: flex;
+  align-items: center;
+  padding: 1px;
+  gap: 1px;
+  scrollbar-width: none;
+}
+.ts-terminal .ts-drawing-editor button {
+  justify-content: center;
+  height: 29px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 11.5px;
+}
+.ts-terminal .ts-drawing-editor button svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.55;
+}
+.ts-terminal
+  .ts-drawing-editor
+  :is(
+    button:enabled:hover,
+    button[aria-expanded="true"],
+    button[aria-pressed="true"]
+  ) {
+  color: inherit;
+  background: var(--over);
+}
+.ts-edit-bar button {
+  position: relative;
+  min-width: 29px;
+}
+.ts-edit-bar button i {
+  position: absolute;
+  bottom: 3px;
+  height: 3px;
+  width: 18px;
+  border-radius: 4px;
+}
+.ts-edit-bar button:has(i) svg {
+  transform: translateY(-3px);
+}
+.ts-terminal .ts-edit-bar .ts-edit-grip {
+  min-width: 17px;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+  padding: 0;
+}
+.ts-terminal .ts-edit-grip:active {
+  cursor: grabbing;
+}
+.ts-hex-dot {
+  position: absolute;
+  border: 1px solid;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.ts-terminal .ts-edit-bar svg.ts-editor-add {
+  position: absolute;
+  background: var(--surface);
+  right: 4px;
+  bottom: 4px;
+  width: 11px;
+  height: 11px;
+}
+.ts-line-sample {
+  display: inline-block;
+  width: 16px;
+  border-color: currentColor;
+}
+.ts-edit-menu {
+  z-index: 81;
+  min-width: min(126px, calc(100vw - 10px));
+  padding: 4px;
+  border-radius: 9px;
+  max-height: calc(100dvh - 10px);
+  width: max-content;
+}
+.ts-edit-menu[data-menu="Ещё"] {
+  width: min(254px, calc(100vw - 10px));
+}
+.ts-terminal .ts-edit-menu button {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  height: 27px;
+  padding-inline: 8px;
+  justify-content: flex-start;
+}
+.ts-edit-menu[data-menu="Ещё"] button > span:first-child {
+  width: 18px;
+}
+.ts-edit-menu button > svg:last-child:not(:first-child),
+.ts-edit-menu kbd {
+  margin-left: auto;
+  color: var(--muted);
+}
+.ts-edit-menu kbd {
+  font-family: inherit;
+  font-size: 11px;
+}
+.ts-edit-menu hr {
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--edge);
+}
+.ts-terminal .ts-edit-sub {
+  z-index: 82;
+  width: 234px;
+}
+.ts-edit-sub button {
+  white-space: normal;
+}
+.ts-edit-menu .ts-line-sample {
+  width: 40px;
+}
+.ts-edit-form {
+  padding: 8px;
+  display: grid;
+  gap: 12px;
+  width: 250px;
+  max-width: 100%;
+}
+.ts-drawing-editor label {
+  justify-content: space-between;
+  font-size: 12px;
+}
+.ts-drawing-editor label input[type="checkbox"] {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: #2962ff;
+}
+.ts-drawing-editor label:has(input[type="checkbox"]) {
+  justify-content: flex-start;
+}
+.ts-drawing-editor input[type="range"] {
+  width: 95px;
+  accent-color: #2962ff;
+  padding: 0;
+}
+.ts-drawing-editor input[type="color"] {
+  width: 39px;
+  padding: 2px;
+  cursor: pointer;
+}
+.ts-drawing-editor :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  color: var(--ink);
+}
+.ts-drawing-editor input[type="number"] {
+  width: 120px;
+}
+.ts-edit-colors {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+.ts-terminal .ts-edit-colors button {
+  border-radius: 50%;
+  height: 28px;
+  width: 28px;
+}
+.ts-terminal .ts-edit-colors button[aria-pressed="true"] {
+  outline: 1px solid var(--ink);
+  outline-offset: 2px;
+}
+.ts-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  justify-content: space-between;
+}
+.ts-edit-row > button:last-child {
+  width: auto;
+}
+.ts-edit-menu .ts-edit-row button:first-child {
+  width: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+.ts-properties {
+  margin: auto;
+  width: min(402px, calc(100vw - 12px));
+  padding: 18px 20px;
+  border-radius: 13px;
+}
+.ts-properties::backdrop {
+  background: #0005;
+}
+.ts-properties strong {
+  font-size: 16px;
+}
+.ts-properties [role="tablist"] {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--edge);
+  margin-top: 12px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ts-terminal .ts-properties [role="tab"] {
+  height: 35px;
+  border-radius: 0;
+  padding: 0 3px;
+}
+.ts-terminal .ts-properties [aria-selected="true"] {
+  border-bottom: 2px solid currentColor;
+  font-weight: 600;
+}
+.ts-properties fieldset {
+  margin: 0;
+  min-width: 0;
+  min-height: 214px;
+  padding: 20px 0;
+  display: grid;
+  align-content: start;
+  gap: 13px;
+  border: none;
+}
+.ts-properties textarea {
+  resize: vertical;
+  width: 100%;
+  height: 80px;
+  border-radius: 6px;
+  padding: 8px;
+}
+.ts-edit-frames {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 13px;
+}
+.ts-edit-actions {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.ts-terminal .ts-edit-actions button {
+  border: 1px solid var(--ink);
+  padding: 0 12px;
+}
+.ts-terminal .ts-drawing-editor button[type="submit"] {
+  background: var(--ink);
+  color: var(--surface);
+  justify-content: center;
+}
+.ts-drawing-editor small {
+  color: var(--muted);
+}

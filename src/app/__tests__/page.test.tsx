@@ -4,6 +4,10 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { getEnabledExchangeMetas } from "@/lib/exchangeToggle";
 import Home from "../page";
+import { platformAvailable } from "@/lib/platformAccess";
+
+vi.mock("@/lib/platformAccess", () => ({ platformAvailable: vi.fn(async () => true) }));
+vi.mock("@/lib/featureConfig", () => ({ getFeatureConfig: vi.fn(async () => ({enabled:false})) }));
 
 vi.mock("next/navigation", () => ({
   redirect: vi.fn(() => {
@@ -66,6 +70,14 @@ describe("Home (landing page)", () => {
     vi.clearAllMocks();
   });
 
+  it("hides the platform link when access is restricted", async () => {
+    vi.mocked(getSession).mockResolvedValue(null);
+    vi.mocked(getEnabledExchangeMetas).mockResolvedValue([]);
+    vi.mocked(platformAvailable).mockResolvedValueOnce(false);
+    render(await Home());
+    expect(screen.queryByText(/Открыть терминал/)).toBeNull();
+  });
+
   it("redirects to /dashboard when a session exists", async () => {
     (getSession as any).mockResolvedValue({ email: "user@example.com" });
 
@@ -86,6 +98,10 @@ describe("Home (landing page)", () => {
 
     expect(screen.getByText("TradeStats")).toBeInTheDocument();
     expect(screen.getByTestId("locale-menu")).toBeInTheDocument();
+    const terminal = screen.getByText(/Открыть терминал/);
+    expect(terminal).toHaveAttribute("href", "/platform");
+    expect(terminal).toHaveAttribute("target", "_blank");
+    expect(terminal).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.getByText("landing.signIn")).toBeInTheDocument();
     expect(screen.getByText("landing.start")).toBeInTheDocument();
     // Блок «как это работает»: три колонки по циклу работы трейдера вместо

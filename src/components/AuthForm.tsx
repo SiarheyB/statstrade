@@ -11,7 +11,7 @@ import PasswordInput from "@/components/PasswordInput";
 import { useI18n } from "@/lib/i18n/provider";
 import { MIN_PASSWORD_LENGTH, isValidPassword } from "@/lib/password";
 
-export default function AuthForm({ mode }: { mode: "login" | "register" }) {
+export default function AuthForm({ mode, platform = false }: { platform?: boolean; mode: "login" | "register" }) {
   const router = useRouter();
   const { t } = useI18n();
   const [email, setEmail] = useState("");
@@ -52,7 +52,7 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
         setTwoFactor(true);
         return;
       }
-      router.push("/dashboard");
+      router.push(platform ? "/platform" : "/dashboard");
       router.refresh();
     } catch {
       setError(t("auth.networkError"));
@@ -79,7 +79,7 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
         setTwoFactor(true);
         return;
       }
-      router.push("/dashboard");
+      router.push(platform ? "/platform" : "/dashboard");
       router.refresh();
     } catch {
       setError(t("auth.networkError"));
@@ -103,7 +103,7 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
         setError(data.error ?? "Error");
         return;
       }
-      router.push("/dashboard");
+      router.push(platform ? "/platform" : "/dashboard");
       router.refresh();
     } catch {
       setError(t("auth.networkError"));
@@ -280,14 +280,14 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
           {isRegister ? (
             <>
               {t("auth.haveAccount")}{" "}
-              <Link href="/login" className="text-accent hover:underline">
+              <Link href={platform ? "/login?next=/platform" : "/login"} className="text-accent hover:underline">
                 {t("auth.toLogin")}
               </Link>
             </>
           ) : (
             <>
               {t("auth.noAccount")}{" "}
-              <Link href="/register" className="text-accent hover:underline">
+              <Link href={platform ? "/register?next=/platform" : "/register"} className="text-accent hover:underline">
                 {t("auth.toRegister")}
               </Link>
             </>

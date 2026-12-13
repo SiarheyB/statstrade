@@ -56,6 +56,7 @@ describe('AdminNav', () => {
 
     // Check some of the main links
     expect(screen.getByText('admin.nav.overview')).toBeInTheDocument();
+    expect(screen.getByText('admin.nav.platform').closest('a')).toHaveAttribute('href', '/admin/platform');
     expect(screen.getByText('admin.nav.collector')).toBeInTheDocument();
     expect(screen.getByText('admin.nav.users')).toBeInTheDocument();
   });

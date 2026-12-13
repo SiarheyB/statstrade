@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { platformAvailable } from "@/lib/platformAccess";
 import { getSession } from "@/lib/auth";
 import { SUPPORTED_EXCHANGES } from "@/lib/exchanges";
 import { getEnabledExchangeMetas } from "@/lib/exchangeToggle";
@@ -49,7 +50,7 @@ export default async function Home() {
   // «войти», а честно говорит «скоро» — иначе гость регистрируется по
   // кнопке и упирается в «недоступно для обычных пользователей» в кабинете.
   const gamePublicAccess = await getFeatureConfig("gamePublicAccess").then((f) => f.enabled).catch(() => false);
-
+  const showPlatform = await platformAvailable().catch(() => false);
 
   return (
     <div className="flex flex-col min-h-screen">
@@ -141,6 +142,11 @@ export default async function Home() {
               </button>
             </form>
           </div>
+          {showPlatform && (
+            <a className="inline-block mt-5 text-accent hover:underline" href="/platform" target="_blank" rel="noopener noreferrer">
+              {locale === "ru" ? "Открыть терминал" : "Open terminal"} ↗
+            </a>
+          )}
           <p className="mt-4 text-xs text-faint">{t("landing.demoHint")}</p>
         </section>
 

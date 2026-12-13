@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   BarChart3,
+  ChartCandlestick,
+  ExternalLink,
   LayoutDashboard,
   CalendarDays,
   PieChart,
@@ -64,6 +66,7 @@ function isNewsRoute(pathname: string): boolean {
 }
 
 const SERVICE_CHILDREN = [
+  { href: "/platform", key: "nav.platform", icon: ChartCandlestick, featureKey: "platform", userOnlyFeatureKey: "platformPublicAccess", newWindow: true },
   { href: "/dashboard/liqmap", key: "nav.liqmap", icon: Flame, featureKey: "liqmap" },
   { href: "/dashboard/orderflow", key: "nav.orderflow", icon: Layers, featureKey: "orderflow" },
   {
@@ -341,6 +344,9 @@ export default function DashboardNav({
                 key={c.href}
                 href={c.href}
                 onClick={onNavigate}
+                target={c.newWindow ? "_blank" : undefined}
+                rel={c.newWindow ? "noopener noreferrer" : undefined}
+                prefetch={c.newWindow ? false : undefined}
                 className={clsx(
                   "flex items-center py-2 rounded-lg text-sm transition",
                   collapsed ? "px-1.5 gap-0" : "px-3 gap-3",
@@ -352,6 +358,7 @@ export default function DashboardNav({
               >
                 <c.icon size={16} />
                 <span className={clsx("transition-opacity duration-300", collapsed ? "opacity-0 w-0 overflow-hidden" : "")}>{t(c.key)}</span>
+                {c.newWindow && !collapsed && <ExternalLink size={13} className="ml-auto" aria-hidden />}
               </Link>
             ))}
           </div>

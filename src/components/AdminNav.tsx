@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { LucideIcon } from "lucide-react";
-import { ShieldCheck, LayoutDashboard, Layers, Users, Plug, Coins, Newspaper, Database, ScrollText, ArrowLeft, Menu, X, Headset, HeartHandshake, SlidersHorizontal, ChevronDown, ChevronRight, FileText, PanelLeftClose, PanelLeftOpen, Megaphone, TrendingUp, Sparkles, BarChart3, Gamepad2, Flame, Download } from "lucide-react";
+import { ShieldCheck, LayoutDashboard, Layers, Users, Plug, Coins, Newspaper, Database, ScrollText, ArrowLeft, Menu, X, Headset, HeartHandshake, SlidersHorizontal, ChevronDown, ChevronRight, FileText, PanelLeftClose, PanelLeftOpen, Megaphone, TrendingUp, Sparkles, BarChart3, Gamepad2, Flame, ChartCandlestick, Download } from "lucide-react";
 import clsx from "clsx";
 import { useI18n } from "@/lib/i18n/provider";
 import { useSidebar } from "@/lib/sidebar/provider";
@@ -30,6 +30,7 @@ const LINKS: NavItem[] = [
   // прямо на его странице (FeatureAccessToggle), а не в общих «Функциях».
   { href: "/admin/content", key: "admin.nav.content", icon: Newspaper },
   { href: "/admin/collector", key: "admin.nav.collector", icon: Layers },
+  { href: "/admin/platform", key: "admin.nav.platform", icon: ChartCandlestick },
   { href: "/admin/liqmap", key: "admin.nav.liqmap", icon: Flame },
   { href: "/admin/forex", key: "admin.nav.forex", icon: TrendingUp },
   { href: "/admin/recommendations", key: "admin.nav.recommendations", icon: Sparkles },

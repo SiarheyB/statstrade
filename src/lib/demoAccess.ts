@@ -24,6 +24,7 @@
 /** Страницы, закрытые для демо-сессии. */
 export const DEMO_BLOCKED_PAGES = [
   "/admin",
+  "/platform",
   "/dashboard/settings",
   "/dashboard/accounts",
   "/dashboard/playbooks",
@@ -46,6 +47,7 @@ export const DEMO_BLOCKED_PAGES = [
  */
 export const DEMO_BLOCKED_API = [
   "/api/admin",
+  "/api/platform",
   "/api/support",
   "/api/notifications",
   "/api/playbooks",

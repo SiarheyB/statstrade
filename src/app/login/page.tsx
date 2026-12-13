@@ -1,5 +1,10 @@
 import AuthForm from "@/components/AuthForm";
 
-export default function LoginPage() {
-  return <AuthForm mode="login" />;
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string }>;
+}) {
+  const platform = (await searchParams)?.next === "/platform";
+  return <AuthForm platform={platform} mode="login" />;
 }
