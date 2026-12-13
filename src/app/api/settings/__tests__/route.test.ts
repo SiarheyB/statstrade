@@ -22,13 +22,13 @@ describe("GET /api/settings", () => {
 
   it("returns 401 when not authenticated", async () => {
     asGuest();
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(401);
   });
 
   it("returns parsed options for authenticated user", async () => {
     asUser();
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.entryPointOptions).toEqual(["breakout", "pullback"]);
@@ -40,7 +40,7 @@ describe("GET /api/settings", () => {
   it("returns defaults when no options stored", async () => {
     asUser();
     mockPrisma.user.findUnique.mockResolvedValue(null);
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(Array.isArray(body.entryPointOptions)).toBe(true);

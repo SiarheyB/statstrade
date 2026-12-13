@@ -12,7 +12,6 @@ import { freshCareer } from "@/engine/player/jobs";
 import { NEUTRAL_REGIME } from "@/engine/entities/types";
 import type { Account, Asset, Position } from "@/engine/entities/types";
 import { TRADING_STYLE_CONFIGS } from "@/engine/entities/tradingStyleConfigs";
-import { mulberry32 } from "@/engine/rng";
 
 const asset: Asset = {
   id: "STK_TEST",
@@ -20,7 +19,7 @@ const asset: Asset = {
   name: "Test Co",
   assetClass: "stock",
   correlationGroup: "tech_stocks",
-  baseVolatility: 0.32,
+  startPrice: 100, baseVolatility: 0.32,
   baseDrift: 0.0,
   tickSize: 0.01,
   tradingHours: "session",
@@ -402,7 +401,7 @@ describe("расход на образ жизни (раздел 13)", () => {
     const lifestyle = { ...freshLifestyle(), ownedItemIds: ["life_studio"] }; // 900/мес
     const state = makeState({ lifestyle, account: makeAccount({ balance: 10_000 }) });
     const dtRealMs = (3 * MONTH_MS) / TRADING_STYLE_CONFIGS.investing.timeAcceleration;
-    const next = gameTick(dtRealMs, { ...state, activeStyle: TRADING_STYLE_CONFIGS.investing }, mulberry32(3));
+    const next = gameTick(dtRealMs, { ...state, activeStyle: TRADING_STYLE_CONFIGS.investing });
     expect(next.lastUpkeepMonth).toBe(3);
     expect(next.account.balance).toBe(10_000 - 3 * 900);
     expect(next.lifestyle.totalUpkeepPaid).toBe(2_700);
@@ -411,7 +410,7 @@ describe("расход на образ жизни (раздел 13)", () => {
   it("без покупок баланс не трогается вовсе", () => {
     const state = makeState({ account: makeAccount({ balance: 10_000 }) });
     const dtRealMs = (2 * MONTH_MS) / TRADING_STYLE_CONFIGS.investing.timeAcceleration;
-    const next = gameTick(dtRealMs, { ...state, activeStyle: TRADING_STYLE_CONFIGS.investing }, mulberry32(4));
+    const next = gameTick(dtRealMs, { ...state, activeStyle: TRADING_STYLE_CONFIGS.investing });
     expect(next.account.balance).toBe(10_000);
     expect(next.lastUpkeepMonth).toBe(2);
   });
@@ -420,7 +419,7 @@ describe("расход на образ жизни (раздел 13)", () => {
     const lifestyle = { ...freshLifestyle(), ownedItemIds: ["life_yacht"] }; // 25 000/мес
     const state = makeState({ lifestyle, account: makeAccount({ balance: 1_000 }) });
     const dtRealMs = MONTH_MS / TRADING_STYLE_CONFIGS.investing.timeAcceleration;
-    const next = gameTick(dtRealMs, { ...state, activeStyle: TRADING_STYLE_CONFIGS.investing }, mulberry32(5));
+    const next = gameTick(dtRealMs, { ...state, activeStyle: TRADING_STYLE_CONFIGS.investing });
     expect(next.account.balance).toBe(0);
     expect(next.lifestyle.unpaidUpkeep).toBe(24_000);
     // Долг получил отметку времени — с неё пойдёт льготный месяц.
@@ -435,7 +434,7 @@ describe("расход на образ жизни (раздел 13)", () => {
       upkeepDebtSince: Date.now() - 5 * DAY_MS,
     };
     const state = makeState({ lifestyle, account: makeAccount({ balance: 0 }) });
-    const next = gameTick(1_000, state, mulberry32(11));
+    const next = gameTick(1_000, state);
     expect(next.lifestyle.ownedItemIds).toContain("life_car");
     expect(next.lastSeizedItems).toEqual([]);
   });
@@ -450,7 +449,7 @@ describe("расход на образ жизни (раздел 13)", () => {
       upkeepDebtSince: Date.now() - (UPKEEP_GRACE_DAYS + 1) * DAY_MS,
     };
     const state = makeState({ lifestyle, account: makeAccount({ balance: 0, reputation: 100 }) });
-    const next = gameTick(1_000, state, mulberry32(12));
+    const next = gameTick(1_000, state);
     expect(next.lifestyle.ownedItemIds).not.toContain("life_car");
     expect(next.lifestyle.ownedItemIds).toContain("gear_coffee");
     expect(next.lastSeizedItems).toEqual(["life_car"]);
@@ -471,7 +470,7 @@ describe("расход на образ жизни (раздел 13)", () => {
       upkeepDebtSince: Date.now() - (UPKEEP_GRACE_DAYS + 1) * DAY_MS,
     };
     const state = makeState({ lifestyle, account: makeAccount({ balance: 0 }) });
-    const next = gameTick(1_000, state, mulberry32(13));
+    const next = gameTick(1_000, state);
     expect(next.lastSeizedItems).toHaveLength(1);
     expect(next.lifestyle.unpaidUpkeep).toBeGreaterThan(0);
     // Отсчёт пошёл заново: следующий месяц у игрока снова есть.
@@ -485,7 +484,7 @@ describe("расход на образ жизни (раздел 13)", () => {
       upkeepDebtSince: Date.now() - (UPKEEP_GRACE_DAYS + 1) * DAY_MS,
     };
     const state = makeState({ lifestyle, account: makeAccount({ balance: 0 }) });
-    const next = gameTick(1_000, state, mulberry32(14));
+    const next = gameTick(1_000, state);
     expect(next.lastSeizedItems).toEqual([]);
     expect(next.lifestyle.unpaidUpkeep).toBe(5_000);
   });
@@ -496,7 +495,7 @@ describe("настройки баланса из админки (tuning)", () =>
     const lifestyle = { ...freshLifestyle(), ownedItemIds: ["life_studio"] }; // 900/мес
     const state = makeState({ lifestyle, account: makeAccount({ balance: 10_000 }), tuning: { ...DEFAULT_TUNING, upkeepMultiplier: 0.5 } });
     const dtRealMs = MONTH_MS / TRADING_STYLE_CONFIGS.investing.timeAcceleration;
-    const next = gameTick(dtRealMs, { ...state, activeStyle: TRADING_STYLE_CONFIGS.investing }, mulberry32(9));
+    const next = gameTick(dtRealMs, { ...state, activeStyle: TRADING_STYLE_CONFIGS.investing });
     expect(next.account.balance).toBe(10_000 - 450);
   });
 
@@ -534,7 +533,7 @@ const cryptoAsset: Asset = {
   symbol: "TESTUSD",
   assetClass: "crypto",
   correlationGroup: "crypto_majors",
-  tradingHours: "24/7",
+  tradingHours: "always",
 };
 
 function pendingState(order: Partial<import("@/engine/entities/types").Order>, price: number) {

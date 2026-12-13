@@ -14,7 +14,7 @@
 //   ГЛУБИНА ИИ — доля решений, которые принимает модель, а не встроенная
 //     логика. Это ПРЯМО расход на токены: 100% у десяти ботов — это десять
 //     запросов каждые пять минут круглые сутки.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { fmtUsd } from "@/lib/format";
 import Hint from "@/components/game/Hint";
@@ -112,6 +112,7 @@ function Slider({
   value,
   min,
   max,
+  disabled,
   onCommit,
 }: {
   label: string;
@@ -127,6 +128,7 @@ function Slider({
   min: number;
   max: number;
   /** Вызывается ОДИН раз, когда ползунок отпустили. */
+  disabled?: boolean;
   onCommit: (value: number) => void;
 }) {
   const [local, setLocal] = useState(value);
@@ -156,6 +158,7 @@ function Slider({
         <span className="text-xs tabular-nums">{local}%</span>
       </div>
       <input
+        disabled={disabled}
         type="range"
         min={min}
         max={max}
@@ -188,78 +191,74 @@ export default function GameBots() {
     voice: "",
   });
 
+  const pending = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
-    const res = await fetch("/api/admin/game/bots");
-    if (!res.ok) {
-      setError("Не удалось загрузить ботов");
-      return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    try {
+      const res = await fetch("/api/admin/game/bots", {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+      });
+      if (!res.ok) throw Error();
+      const data = (await res.json()) as { bots: BotRow[] };
+      if (controller.signal.aborted) return;
+      setBots(data.bots);
+      setError(null);
+    } catch {
+      if (!controller.signal.aborted) setError("Не удалось загрузить ботов");
     }
-    const data = (await res.json()) as { bots: BotRow[] };
-    setBots(data.bots);
-    setError(null);
   }, []);
 
   useEffect(() => {
-    let alive = true;
-    void (async () => {
-      const res = await fetch("/api/admin/game/bots");
-      if (!alive) return;
-      if (!res.ok) {
-        setError("Не удалось загрузить ботов");
-        return;
-      }
-      const data = (await res.json()) as { bots: BotRow[] };
-      if (alive) setBots(data.bots);
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
+    void load();
+    return () => pending.current?.abort();
+  }, [load]);
 
-  // Правка одной настройки меняет ОДНУ строку в списке, а не перезагружает
-  // его целиком: перезагрузка приносила свежие счета, список пересобирался, и
-  // карточка уезжала прямо из-под руки. Свежие цифры приносит кнопка
-  // «Обновить» — тогда, когда их просят.
-  async function patch(id: string, body: Record<string, unknown>) {
-    setBots((prev) => prev?.map((bot) => (bot.id === id ? { ...bot, ...body } : bot)) ?? prev);
+  async function mutate(method: "PATCH" | "POST" | "DELETE", message: string, body?: object, query = "") {
+    pending.current?.abort();
     setBusy(true);
-    const res = await fetch("/api/admin/game/bots", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, ...body }),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      // Не сохранилось — возвращаем на экран то, что на самом деле в базе.
-      setError("Не удалось сохранить");
-      await load();
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/game/bots" + query, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setError(data?.error ?? message);
+        return false;
+      }
+      return true;
+    } catch {
+      setError(message);
+      return false;
+    } finally {
+      setBusy(false);
     }
   }
 
+  async function patch(id: string, body: Record<string, unknown>) {
+    if (busy) return;
+    const previous = bots;
+    setBots((prev) => prev?.map((bot) => (bot.id === id ? { ...bot, ...body } : bot)) ?? prev);
+    if (!(await mutate("PATCH", "Не удалось сохранить", { id, ...body }))) setBots(previous);
+  }
+
   async function create() {
-    setBusy(true);
-    const res = await fetch("/api/admin/game/bots", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(draft),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(data.error ?? "Не удалось создать бота");
-      return;
-    }
+    if (!(await mutate("POST", "Не удалось создать бота", draft))) return;
     setCreating(false);
     setDraft({ ...draft, nickname: "", voice: "" });
     await load();
   }
 
   async function remove(bot: BotRow) {
-    if (!window.confirm(`Удалить бота «${bot.nickname}»? Его сообщения в чате останутся.`)) return;
-    setBusy(true);
-    await fetch(`/api/admin/game/bots?id=${encodeURIComponent(bot.id)}`, { method: "DELETE" });
-    setBusy(false);
-    await load();
+    if (!window.confirm(`Удалить бота «${bot.nickname}»?`)) return;
+    if (await mutate("DELETE", "Не удалось удалить бота", undefined, "?id=" + encodeURIComponent(bot.id))) {
+      setBots((prev) => prev?.filter((row) => row.id !== bot.id) ?? prev);
+    }
   }
 
   return (
@@ -273,6 +272,7 @@ export default function GameBots() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={busy}
               onClick={() => void load()}
               className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg"
             >
@@ -333,6 +333,7 @@ export default function GameBots() {
               value={draft.skillPct}
               min={0}
               max={100}
+              disabled={busy}
               onCommit={(skillPct) => setDraft({ ...draft, skillPct })}
             />
             <Slider
@@ -343,6 +344,7 @@ export default function GameBots() {
               value={draft.riskPct}
               min={5}
               max={400}
+              disabled={busy}
               onCommit={(riskPct) => setDraft({ ...draft, riskPct })}
             />
             <Slider
@@ -352,6 +354,7 @@ export default function GameBots() {
               value={draft.aiPct}
               min={0}
               max={100}
+              disabled={busy}
               onCommit={(aiPct) => setDraft({ ...draft, aiPct })}
             />
             <label className="block">
@@ -422,6 +425,7 @@ export default function GameBots() {
               <label className="inline-flex items-center gap-1.5 text-xs text-muted">
                 <input
                   type="checkbox"
+                  disabled={busy}
                   checked={bot.active}
                   onChange={(e) => void patch(bot.id, { active: e.target.checked })}
                   className="accent-accent"
@@ -430,6 +434,7 @@ export default function GameBots() {
               </label>
               <button
                 type="button"
+                disabled={busy}
                 onClick={() => void remove(bot)}
                 className="text-muted transition hover:text-loss"
                 title="Удалить бота"
@@ -447,6 +452,7 @@ export default function GameBots() {
               value={bot.skillPct}
               min={0}
               max={100}
+              disabled={busy}
               onCommit={(skillPct) => void patch(bot.id, { skillPct })}
             />
             <Slider
@@ -456,6 +462,7 @@ export default function GameBots() {
               value={bot.riskPct}
               min={5}
               max={400}
+              disabled={busy}
               onCommit={(riskPct) => void patch(bot.id, { riskPct })}
             />
             <Slider
@@ -466,6 +473,7 @@ export default function GameBots() {
               value={bot.aiPct}
               min={0}
               max={100}
+              disabled={busy}
               onCommit={(aiPct) => void patch(bot.id, { aiPct })}
             />
           </div>

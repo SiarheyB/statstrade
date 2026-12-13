@@ -4,7 +4,12 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { NextRequest } from "next/server";
 import { SignJWT } from "jose";
-import { middleware } from "@/middleware";
+import { middleware as handle } from "@/middleware";
+import { NextFetchEvent } from "next/dist/server/web/spec-extension/fetch-event";
+
+function middleware(request: NextRequest) {
+  return handle(request, new NextFetchEvent({ request, page: request.nextUrl.pathname, context: undefined }));
+}
 
 // Демо-сессия («посмотреть без регистрации») ходит по общему аккаунту, поэтому
 // запрет на изменения — не косметика, а единственное, что мешает первому же

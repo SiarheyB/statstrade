@@ -112,6 +112,7 @@ function drawingRow(over: Partial<DrawingRow> = {}): DrawingRow {
     lineWidth: 2,
     fillColor: null,
     label: null,
+    showPrice: false,
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,

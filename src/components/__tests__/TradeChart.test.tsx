@@ -27,7 +27,11 @@ vi.mock('@/lib/analytics/exitAnalysis', () => ({
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
 
-const mockTrade = {
+const mockTrade: import("@/lib/types").SerializedTrade = {
+  base: 'BTC', quote: 'USDT', durationMs: 3600000, grossPnl: 105, returnPct: 2,
+  fillCount: 2, result: 'win', entryPoint: null, entryType: null, mistake: null,
+  pattern: null, riskAmount: null, riskPct: null, breakeven: false, rr: null,
+  note: null, imageUrl: null, imageProvider: null, imagePublicUrl: null,
   id: 'trade-123',
   symbol: 'BTCUSDT',
   market: 'futures',
@@ -36,10 +40,10 @@ const mockTrade = {
   entryPrice: 50000,
   exitPrice: 51000,
   netPnl: 100,
-  quantity: 0.1,
+  qty: 0.1,
   fees: 5,
-  entryTime: Date.now() - 3600000,
-  exitTime: Date.now(),
+  entryTime: new Date(Date.now() - 3600000).toISOString(),
+  exitTime: new Date().toISOString(),
   accountId: 'acc-1',
   stopLoss: 49000,
 };
@@ -83,8 +87,8 @@ describe('TradeChart', () => {
     expect(screen.getAllByText(/49000\.00/).length).toBeGreaterThan(0);
   });
 
-  it('renders without SL when stopLoss is undefined', async () => {
-    const tradeWithoutSl = { ...mockTrade, stopLoss: undefined };
+  it('renders without SL when stopLoss is null', async () => {
+    const tradeWithoutSl = { ...mockTrade, stopLoss: null };
 
     await act(async () => {
       render(<TradeChart trade={tradeWithoutSl} />);

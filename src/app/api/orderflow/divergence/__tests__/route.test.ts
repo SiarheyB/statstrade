@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   getAuthUser: vi.fn<() => Promise<unknown>>(),
 }));
 
+vi.mock("@/lib/featureConfig", () => ({ getFeatureConfig: async () => ({ enabled: true }) }));
+
 vi.mock("@/lib/orderflow", () => ({
   computeDivergence: mocks.computeDivergence,
 }));
@@ -153,5 +155,18 @@ describe("GET /api/orderflow/divergence", () => {
 
     const res = await GET(makeReq("http://localhost/api/orderflow/divergence?symbol=ADAUSDT&exchange=binance-futures&period=24h"));
     expect(res.status).toBe(500);
+  });
+  it("shares one calculation across simultaneous requests", async () => {
+    mocks.getAuthUser.mockResolvedValue({ id: "1" });
+    mocks.computeDivergence.mockResolvedValue(null);
+    const responses = await Promise.all(Array.from({ length: 10 }, () =>
+      GET(makeReq("http://localhost/api/orderflow/divergence?symbol=DOGEUSDT"))));
+    expect(responses.every(r => r.status === 200)).toBe(true);
+    expect(mocks.computeDivergence).toHaveBeenCalledTimes(1);
+  });
+  it("rejects malformed input before computing", async () => {
+    mocks.getAuthUser.mockResolvedValue({ id: "1" });
+    const res = await GET(makeReq("http://localhost/?symbol=BTCUSDT&lookbackBars=50xyz"));
+    expect(res.status).toBe(400);
   });
 });

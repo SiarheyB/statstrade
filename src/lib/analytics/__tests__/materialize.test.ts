@@ -1,10 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { prisma } from "@/lib/db";
 import { rebuildTradeGroups, rebuildAccountTrades, ensureAccountTrades } from "../materialize";
 import type { TradeGroup } from "../materialize";
 
-vi.mock("@/lib/db", () => {
-  const mockPrisma = {
+const prisma = vi.hoisted(() => ({
     fill: {
       findMany: vi.fn(),
       deleteMany: vi.fn(),
@@ -30,18 +28,15 @@ vi.mock("@/lib/db", () => {
     tradeAnnotation: {
       findMany: vi.fn().mockResolvedValue([]),
     },
-    $transaction: vi.fn(async (txs: any[]) => {
+    $transaction: vi.fn(async (txs: unknown[]) => {
       // Execute all transactions
       for (const tx of txs) {
         if (typeof tx === "function") await tx();
         else await tx;
       }
     }),
-  };
-  return {
-    prisma: mockPrisma,
-  };
-});
+}));
+vi.mock("@/lib/db", () => ({ prisma }));
 
 describe("materialize functions", () => {
   beforeEach(() => {

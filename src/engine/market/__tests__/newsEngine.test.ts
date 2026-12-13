@@ -19,9 +19,9 @@ import { mulberry32 } from "@/engine/rng";
 import type { Asset, NewsEvent } from "@/engine/entities/types";
 
 const assets: Asset[] = [
-  { id: "A", symbol: "A", name: "Alpha Corp", assetClass: "stock", sector: "tech", correlationGroup: "tech_stocks", baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
-  { id: "B", symbol: "B", name: "Beta Corp", assetClass: "stock", sector: "tech", correlationGroup: "tech_stocks", baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
-  { id: "C", symbol: "C", name: "Gamma Energy", assetClass: "stock", sector: "energy", correlationGroup: "energy_stocks", baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
+  { id: "A", symbol: "A", name: "Alpha Corp", assetClass: "stock", sector: "tech", correlationGroup: "tech_stocks", startPrice: 100, baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
+  { id: "B", symbol: "B", name: "Beta Corp", assetClass: "stock", sector: "tech", correlationGroup: "tech_stocks", startPrice: 100, baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
+  { id: "C", symbol: "C", name: "Gamma Energy", assetClass: "stock", sector: "energy", correlationGroup: "energy_stocks", startPrice: 100, baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
 ];
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;

@@ -9,7 +9,7 @@ function makeAsset(overrides: Partial<Asset> = {}): Asset {
     name: "Test Co",
     assetClass: "stock",
     correlationGroup: "tech_stocks",
-    baseVolatility: 0.2,
+    startPrice: 100, baseVolatility: 0.2,
     baseDrift: 0.05,
     tickSize: 0.01,
     tradingHours: "session",

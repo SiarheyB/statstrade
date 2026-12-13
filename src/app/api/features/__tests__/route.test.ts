@@ -5,7 +5,7 @@ import {
   mockGetAuthUser,
 } from '@/lib/__tests__/helpers/routeMocks';
 import { GET } from '@/app/api/features/route';
-import * as featureConfig from '@/lib/featureConfig';
+import { mockFeatureConfig as featureConfig } from "@/lib/__tests__/helpers/routeMocks";
 
 const base = 'https://example.com/api/features';
 

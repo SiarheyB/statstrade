@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { prisma } from "@/lib/db";
-import { placeBid, settleAuctions, AUCTION_DURATION_MS } from "@/lib/game/bank";
+import { getBank, placeBid, settleAuctions, AUCTION_DURATION_MS } from "@/lib/game/bank";
 
 // Аукцион изъятого — раньше вещь продавалась за фиксированную цену первому
 // нажавшему. Здесь проверяется то, ради чего его вообще заводили: выигрывает
@@ -72,9 +72,8 @@ describe("аукцион изъятого", () => {
     const lot = await makeLot(500, AUCTION_DURATION_MS);
     await placeBid(poorId, lot.id, 500);
     await placeBid(richId, lot.id, 800);
+    const bankBefore = await getBank();
     await prisma.gameRepossessed.update({ where: { id: lot.id }, data: { auctionEndsAt: new Date(Date.now() - 1000) } });
-
-    const bankBefore = await prisma.gameBank.findFirst();
     // Не абсолютное число — в базе могли остаться просроченные лоты от
     // прежних прогонов; важно, что НАШ лот закрылся и закрылся верно.
     await settleAuctions();
@@ -84,13 +83,45 @@ describe("аукцион изъятого", () => {
     expect(row?.soldAt).not.toBeNull();
 
     const bankAfter = await prisma.gameBank.findFirst();
-    expect(bankAfter!.capital - bankBefore!.capital).toBeCloseTo(800, 5);
+    expect(bankAfter!.capital - bankBefore.capital).toBeCloseTo(800, 5);
 
     const winner = await prisma.gamePlayer.findUnique({ where: { id: richId }, select: { wonItems: true } });
     expect(JSON.parse(winner!.wonItems!)).toContain("life_car");
 
     const loser = await prisma.gamePlayer.findUnique({ where: { id: poorId }, select: { wonItems: true } });
     expect(loser?.wonItems ?? null).toBeNull();
+  });
+
+  it("откатывает закрытие лота при ошибке выдачи приза", async () => {
+    const lot = await makeLot(500, AUCTION_DURATION_MS);
+    try {
+      await placeBid(poorId, lot.id, 500);
+      await prisma.gamePlayer.update({ where: { id: poorId }, data: { wonItems: "invalid" } });
+      await expect(settleAuctions(Date.now() + AUCTION_DURATION_MS + 1000)).rejects.toThrow();
+      const saved = await prisma.gameRepossessed.findUniqueOrThrow({ where: { id: lot.id } });
+      expect(saved.soldAt).toBeNull();
+      expect(saved.soldToId).toBeNull();
+    } finally {
+      await prisma.gamePlayer.update({ where: { id: poorId }, data: { wonItems: null } });
+      await prisma.gameRepossessed.delete({ where: { id: lot.id } });
+    }
+  });
+
+  it("возвращает лот на торги, если победитель удалил аккаунт", async () => {
+    const lot = await makeLot(500, AUCTION_DURATION_MS);
+    try {
+      await prisma.gameRepossessed.update({
+        where: { id: lot.id },
+        data: { highestBidderId: "deleted-" + lot.id, highestBid: 500 },
+      });
+      const now = Date.now() + AUCTION_DURATION_MS + 1000;
+      await settleAuctions(now);
+      const row = await prisma.gameRepossessed.findUniqueOrThrow({ where: { id: lot.id } });
+      expect(row).toMatchObject({ soldAt: null, highestBid: null, highestBidderId: null, soldToId: null });
+      expect(row.auctionEndsAt.getTime()).toBeGreaterThan(now);
+    } finally {
+      await prisma.gameRepossessed.delete({ where: { id: lot.id } });
+    }
   });
 
   it("лот без единой ставки не пропадает — уходит на новый круг", async () => {

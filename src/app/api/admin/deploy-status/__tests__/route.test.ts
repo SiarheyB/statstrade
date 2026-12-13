@@ -28,7 +28,7 @@ describe("GET /api/admin/deploy-status", () => {
       runningShaShort: "abc123",
       latestSha: "abc123",
       latestShaShort: "abc123",
-      upToDate: true,
+      runningDate: null, latestDate: null, upToDate: true,
     });
     const res = await GET();
     expect(res.status).toBe(200);

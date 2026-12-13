@@ -98,6 +98,8 @@ export const mockPrisma = {
   },
 
   user: {
+    findFirst: vi.fn().mockResolvedValue(null),
+    create: vi.fn(),
     findUnique: vi.fn().mockResolvedValue(null),
     update: vi.fn().mockResolvedValue({}),
   },
@@ -150,6 +152,8 @@ export const mockPrisma = {
   },
 
   shareLink: {
+    count: vi.fn().mockResolvedValue(0),
+    updateMany: vi.fn().mockResolvedValue({count:0}),
     findMany: vi.fn().mockResolvedValue([]),
     findUnique: vi.fn().mockResolvedValue(null),
     findFirst: vi.fn().mockResolvedValue(null),
@@ -168,6 +172,7 @@ export const mockPrisma = {
   },
 
   supportMessage: {
+    groupBy: vi.fn().mockResolvedValue([]),
     findMany: vi.fn().mockResolvedValue([]),
     create: vi.fn().mockResolvedValue({}),
     count: vi.fn().mockResolvedValue(0),
@@ -301,18 +306,21 @@ vi.mock('@/lib/db', () => ({ prisma: mockPrisma }));
  * econcal, news) читают getFeatureConfig напрямую — без дефолта здесь
  * getFeatureConfig() возвращал бы undefined и роут падал бы ещё до проверки
  * того, что тест вообще хочет проверить. */
-vi.mock('@/lib/featureConfig', () => ({
+export const mockFeatureConfig = {
   getFeatureConfig: vi.fn().mockResolvedValue({ enabled: true }),
   setFeatureConfig: vi.fn(),
   getAllFeatureConfigs: vi.fn(),
-}));
+};
 
+vi.mock('@/lib/featureConfig', () => mockFeatureConfig);
+
+export const mockNews = { getNews: vi.fn() };
 /* news: routes call getNews / refreshNews + asLang; asLang is pure, keep real */
 vi.mock('@/lib/news', async () => {
   const mod = await vi.importActual<typeof import('@/lib/news')>('@/lib/news');
   return {
     ...mod,
-    getNews: vi.fn(),
+    getNews: mockNews.getNews,
     refreshNews: vi.fn(),
     // Настройки ленты из карточки на /admin/content — ходят в prisma напрямую.
     getRetentionDays: vi.fn(),

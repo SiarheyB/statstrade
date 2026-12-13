@@ -716,7 +716,7 @@ export default function OrderflowPage() {
     if (!background) setDivLoading(true);
     setDivError(null);
     try {
-      const res = await fetch(`/api/orderflow/divergence?symbol=${symbol}&exchange=${exchange}&period=${rangeToIndicatorPeriod[range] ?? range}`);
+      const res = await fetch(`/api/orderflow/divergence?symbol=${symbol}&exchange=${exchange}&period=${rangeToIndicatorPeriod[range] ?? range}&interval=${range}`);
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: "Error" }));
         setDivError(err.error ?? "Error");
@@ -761,7 +761,7 @@ export default function OrderflowPage() {
     if (!background) setAbsorptionLoading(true);
     setAbsorptionError(null);
     try {
-      const res = await fetch(`/api/orderflow/absorption?symbol=${symbol}&exchange=${exchange}&period=${rangeToIndicatorPeriod[range] ?? range}`);
+      const res = await fetch(`/api/orderflow/absorption?symbol=${symbol}&exchange=${exchange}&period=${range}`);
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: "Error" }));
         setAbsorptionError(err.error ?? "Error");

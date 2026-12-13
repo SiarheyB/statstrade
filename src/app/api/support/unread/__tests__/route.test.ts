@@ -9,6 +9,7 @@ import { GET } from "@/app/api/support/unread/route";
 
 // Augment shared prisma mock with the supportMessage model.
 mockPrisma.supportMessage = {
+  ...mockPrisma.supportMessage,
   count: vi.fn().mockResolvedValue(0),
 };
 

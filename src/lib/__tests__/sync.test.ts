@@ -209,7 +209,7 @@ describe('persistFills', () => {
     expect(prisma.fill.createMany).toHaveBeenCalledOnce();
     // rebuildTradeGroups вызван с двумя группами
     expect(mat.rebuildTradeGroups).toHaveBeenCalledOnce();
-    const groups = mat.rebuildTradeGroups.mock.calls[0][1];
+    const groups = vi.mocked(mat.rebuildTradeGroups).mock.calls[0][1];
     expect(groups).toHaveLength(2);
   });
 

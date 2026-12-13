@@ -1,26 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { LogService } from '../../lib/log.service';
-import { prisma } from '../../lib/db';
-
-// Mock the entire prisma object for testing
-vi.mock('../../lib/db', async () => {
-  const actual = await vi.importActual('../../lib/db');
-  return {
-    ...actual,
-    prisma: {
-      ...actual.prisma,
-      importLog: {
-        findMany: vi.fn(),
-        count: vi.fn(),
-        createMany: vi.fn(),
-        deleteMany: vi.fn(),
-        findFirst: vi.fn(),
-        create: vi.fn(),
-        delete: vi.fn(),
-      },
-    },
-  };
-});
+const prisma = vi.hoisted(() => ({
+  importLog: {
+    findMany: vi.fn(), count: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn(),
+    findFirst: vi.fn(), create: vi.fn(), delete: vi.fn(),
+  },
+}));
+vi.mock('../../lib/db', () => ({ prisma }));
 
 describe('LogService', () => {
   const mockLogsResponse = {

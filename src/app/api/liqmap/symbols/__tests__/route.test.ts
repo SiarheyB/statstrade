@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { asUser, asGuest, mockGetAuthUser } from "@/lib/__tests__/helpers/routeMocks";
 import { GET } from "@/app/api/liqmap/symbols/route";
 
-const base = "https://example.com/api/liqmap/symbols";
 
 const binanceJson = {
   symbols: [
@@ -24,7 +23,7 @@ describe("GET /api/liqmap/symbols", () => {
 
   it("returns 401 when not authenticated", async () => {
     asGuest();
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(401);
   });
 
@@ -34,7 +33,7 @@ describe("GET /api/liqmap/symbols", () => {
       "fetch",
       vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(binanceJson) }),
     );
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.symbols).toEqual(["BTCUSDT", "ETHUSDT"]);
@@ -43,7 +42,7 @@ describe("GET /api/liqmap/symbols", () => {
   it("falls back to built-in list when Binance fetch fails", async () => {
     asUser();
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network down")));
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.symbols).toContain("BTCUSDT");

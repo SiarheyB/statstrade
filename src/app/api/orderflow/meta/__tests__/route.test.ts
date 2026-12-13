@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { asUser, asGuest, mockPrisma, mockGetAuthUser } from "@/lib/__tests__/helpers/routeMocks";
 import { GET } from "@/app/api/orderflow/meta/route";
 
-const base = "https://example.com/api/orderflow/meta";
 
 describe("GET /api/orderflow/meta", () => {
   beforeEach(() => {
@@ -13,7 +12,7 @@ describe("GET /api/orderflow/meta", () => {
 
   it("returns 401 when not authenticated", async () => {
     asGuest();
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(401);
   });
 
@@ -23,7 +22,7 @@ describe("GET /api/orderflow/meta", () => {
     mockPrisma.collectorConfig.findMany.mockResolvedValue([
       { symbol: "BTCUSDT", market: "futures", minCoins: 100, collectAll: false },
     ]);
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.symbols).toEqual(["BTCUSDT"]);

@@ -21,6 +21,7 @@ import * as featureConfig from "@/lib/featureConfig";
 
 // Augment shared prisma mock with the shareLink model.
 mockPrisma.shareLink = {
+  ...mockPrisma.shareLink,
   findMany: vi.fn().mockResolvedValue([]),
   count: vi.fn().mockResolvedValue(0),
   create: vi.fn().mockResolvedValue({}),

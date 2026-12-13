@@ -8,6 +8,7 @@ import {
   mockRecordAudit,
   mockPrisma,
 } from "@/lib/__tests__/helpers/routeMocks";
+import { SUPPORTED_EXCHANGES } from "@/lib/exchangeIds";
 import { GET, PUT } from "@/app/api/admin/exchanges/route";
 
 vi.mock("@/lib/exchanges", () => ({
@@ -38,7 +39,7 @@ describe("GET /api/admin/exchanges", () => {
     asAdmin();
     asGuest();
     const { getAllExchangeToggles } = await import("@/lib/exchangeToggle");
-    vi.mocked(getAllExchangeToggles).mockResolvedValueOnce([{ exchange: "bybit", enabled: true, demoEnabled: null }]);
+    vi.mocked(getAllExchangeToggles).mockResolvedValueOnce([{ ...SUPPORTED_EXCHANGES.bybit, enabled: true, demoEnabled: false }]);
     const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -67,7 +68,7 @@ describe("PUT /api/admin/exchanges", () => {
     const { isExchangeId } = await import("@/lib/exchanges");
     vi.mocked(isExchangeId).mockReturnValue(true);
     const { getAllExchangeToggles } = await import("@/lib/exchangeToggle");
-    vi.mocked(getAllExchangeToggles).mockResolvedValueOnce([{ exchange: "bybit", enabled: false, demoEnabled: null }]);
+    vi.mocked(getAllExchangeToggles).mockResolvedValueOnce([{ ...SUPPORTED_EXCHANGES.bybit, enabled: false, demoEnabled: false }]);
     const res = await PUT(new Request(base, { method: "PUT", body: JSON.stringify({ exchange: "bybit", enabled: false }) }));
     expect(res.status).toBe(200);
     expect(mockPrisma.exchangeToggle.upsert).toHaveBeenCalled();

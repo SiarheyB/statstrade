@@ -118,36 +118,45 @@ export async function postMessage(
   // Мут проверяем здесь, а не в маршруте: писать в чат можно из трёх мест
   // (общий зал, рынок, канал фонда), и обойти запрет, зайдя не с той двери,
   // быть не должно.
-  const author = await prisma.gamePlayer.findUnique({ where: { id: playerId }, select: { mutedUntil: true } });
-  if (author?.mutedUntil && author.mutedUntil.getTime() > Date.now()) {
-    return { ok: false, error: "muted" };
-  }
+  const drawings = idea?.drawings ? JSON.stringify(idea.drawings) : null;
+  if (drawings && drawings.length > 8000) return { ok: false, error: "too_long" };
 
-  const last = await prisma.gameChatMessage.findFirst({
-    where: { playerId },
-    orderBy: { createdAt: "desc" },
-    select: { createdAt: true },
-  });
-  if (last && Date.now() - last.createdAt.getTime() < MESSAGE_COOLDOWN_MS) {
-    return { ok: false, error: "too_fast" };
-  }
+  const result = await prisma.$transaction<ChatResult<{ id: string }>>(async (tx) => {
+    const [author] = await tx.$queryRaw<{ mutedUntil: Date | null }[]>`
+      SELECT "mutedUntil" FROM "GamePlayer" WHERE id = ${playerId} FOR UPDATE
+    `;
+    if (author?.mutedUntil && author.mutedUntil.getTime() > Date.now()) {
+      return { ok: false, error: "muted" };
+    }
 
-  const message = await prisma.gameChatMessage.create({
-    data: {
-      channel,
-      playerId,
-      text: clean,
-      assetId: idea?.assetId ?? null,
-      tf: idea?.tf ?? null,
-      // Разметку храним строкой: она нужна целиком и только для показа —
-      // запросов «по точкам» не бывает.
-      drawings: idea?.drawings ? JSON.stringify(idea.drawings).slice(0, 8000) : null,
-    },
+    const last = await tx.gameChatMessage.findFirst({
+      where: { playerId },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    if (last && Date.now() - last.createdAt.getTime() < MESSAGE_COOLDOWN_MS) {
+      return { ok: false, error: "too_fast" };
+    }
+
+    const message = await tx.gameChatMessage.create({
+      data: {
+        channel,
+        playerId,
+        text: clean,
+        assetId: idea?.assetId ?? null,
+        tf: idea?.tf ?? null,
+        // Разметку храним строкой: она нужна целиком и только для показа —
+        // запросов «по точкам» не бывает.
+        drawings: drawings,
+      },
+    });
+    return { ok: true, value: { id: message.id } };
   });
+  if (!result.ok) return result;
   if (idea?.assetId) {
     await recordEvent(playerId, "idea_shared", { nickname, assetId: idea.assetId });
   }
-  return { ok: true, value: { id: message.id } };
+  return result;
 }
 
 export async function readMessages(channel: string, limit = CHAT_PAGE_SIZE) {
@@ -234,17 +243,18 @@ export async function buyStrategy(buyerId: string, nickname: string, strategyId:
   const strategy = await prisma.gameStrategy.findUnique({ where: { id: strategyId } });
   if (!strategy) return { ok: false, error: "not_found" };
   if (strategy.authorId === buyerId) return { ok: false, error: "own_strategy" };
-  const existing = await prisma.gameStrategyPurchase.findUnique({
-    where: { strategyId_buyerId: { strategyId, buyerId } },
+  const bought = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.gameStrategyPurchase.createMany({
+      data: [{ strategyId, buyerId, price: strategy.price }],
+      skipDuplicates: true,
+    });
+    if (!count) return false;
+    await tx.gameStrategy.update({ where: { id: strategyId }, data: { purchases: { increment: 1 } } });
+    await tx.gamePlayer.update({ where: { id: strategy.authorId }, data: { pendingPayout: { increment: strategy.price } } });
+    return true;
   });
-  if (existing) return { ok: false, error: "already_bought" };
+  if (!bought) return { ok: false, error: "already_bought" };
 
-  await prisma.$transaction([
-    prisma.gameStrategyPurchase.create({ data: { strategyId, buyerId, price: strategy.price } }),
-    prisma.gameStrategy.update({ where: { id: strategyId }, data: { purchases: { increment: 1 } } }),
-    // Деньги автору — в очередь на получение, как проценты по займам.
-    prisma.gamePlayer.update({ where: { id: strategy.authorId }, data: { pendingPayout: { increment: strategy.price } } }),
-  ]);
   await recordEvent(buyerId, "strategy_bought", { nickname, strategy: strategy.name, price: strategy.price });
 
   return {
@@ -312,7 +322,7 @@ export async function reportStrategyRecords(
 ): Promise<number> {
   let updated = 0;
   for (const record of records.slice(0, MAX_STRATEGIES_PER_AUTHOR)) {
-    if (!Number.isFinite(record.trades) || record.trades < 0) continue;
+    if (![record.trades, record.winRate, record.avgPnl].every(Number.isFinite) || record.trades < 0 || record.trades > 2147483647) continue;
     const res = await prisma.gameStrategy.updateMany({
       where: { id: record.strategyId, authorId },
       data: {

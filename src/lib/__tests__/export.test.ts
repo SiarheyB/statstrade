@@ -21,7 +21,7 @@ import { toPng } from "html-to-image";
 
 describe("export", () => {
   let anchors: HTMLAnchorElement[];
-  let createSpy: ReturnType<typeof vi.spyOn>;
+  let createSpy: { mockRestore(): void };
 
   beforeEach(() => {
     anchors = [];

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import DashboardPage from "../page";
-import type { StatsResponse, SerializedTrade } from "@/lib/types";
+import type { StatsResponse } from "@/lib/types";
 import type { Metrics } from "@/lib/analytics/metrics";
 import { pickOption } from "@/test/selectHelpers";
 
@@ -117,49 +117,14 @@ function makeMetrics(overrides: Partial<Metrics> = {}): Metrics {
     byMistake: [],
     byPattern: [],
     bySession: [],
+    byAccount: [], pnlBins: [], rBins: [], holdBins: [], trend: null, scopeAccounts: [],
   };
   return { ...base, ...overrides };
-}
-
-function makeTrade(overrides: Partial<SerializedTrade> = {}): SerializedTrade {
-  return {
-    id: "t1",
-    symbol: "BTCUSDT",
-    base: "BTC",
-    quote: "USDT",
-    market: "spot",
-    exchange: "binance",
-    accountId: "acc1",
-    side: "long",
-    entryTime: new Date().toISOString(),
-    exitTime: new Date().toISOString(),
-    durationMs: 3600000,
-    qty: 1,
-    entryPrice: 100,
-    exitPrice: 110,
-    grossPnl: 10,
-    fees: 1,
-    netPnl: 9,
-    returnPct: 9,
-    fillCount: 1,
-    result: "win",
-    entryPoint: null,
-    entryType: null,
-    mistake: null,
-    pattern: null,
-    stopLoss: null,
-    note: null,
-    imageUrl: null,
-    imageProvider: null,
-    imagePublicUrl: null,
-    ...overrides,
-  } as SerializedTrade;
 }
 
 function makeStats(overrides: Partial<StatsResponse> = {}): StatsResponse {
   return {
     metrics: makeMetrics(),
-    trades: [makeTrade()],
     fillCount: 1,
     symbols: ["BTCUSDT"],
     accounts: [{ id: "acc1", label: "My Account", exchange: "binance", balance: 1000 }],
@@ -205,7 +170,7 @@ describe("DashboardPage", () => {
   it("shows connect-account empty state when there are no accounts", async () => {
     global.fetch = vi.fn((url: string) => {
       if (url.toString().startsWith("/api/stats"))
-        return jsonRes(makeStats({ accounts: [], trades: [] }));
+        return jsonRes(makeStats({ accounts: [] }));
       return jsonRes([]);
     }) as unknown as typeof fetch;
 
@@ -218,7 +183,6 @@ describe("DashboardPage", () => {
       if (url.toString().startsWith("/api/stats"))
         return jsonRes(
           makeStats({
-            trades: [],
             metrics: makeMetrics({ tradeCount: 0 }),
           }),
         );

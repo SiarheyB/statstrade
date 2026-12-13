@@ -29,7 +29,7 @@ const asset: Asset = {
   assetClass: "stock",
   sector: "tech",
   correlationGroup: "tech_stocks",
-  baseVolatility: 0.3,
+  startPrice: 100, baseVolatility: 0.3,
   baseDrift: 0.06,
   tickSize: 0.01,
   tradingHours: "session",
@@ -104,7 +104,7 @@ describe("свечи", () => {
   });
 
   it("цена округляется к шагу инструмента", () => {
-    const forex: Asset = { ...asset, id: "FX", tickSize: 0.00001, baseVolatility: 0.08 };
+    const forex: Asset = { ...asset, id: "FX", tickSize: 0.00001, startPrice: 100, baseVolatility: 0.08 };
     const candle = nextCandle(1.085, { ...ctx(5), asset: forex }).candle;
     expect(Math.round(candle.close / 0.00001) * 0.00001).toBeCloseTo(candle.close, 9);
   });

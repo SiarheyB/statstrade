@@ -53,7 +53,7 @@ function sleep(ms) {
 async function setupPostgres() {
   // Если задан DATABASE_URL — используем его (для CI или локальной БД)
   if (process.env.DATABASE_URL) {
-    console.log(`[setup] используем DATABASE_URL: ${process.env.DATABASE_URL}`);
+    console.log("[setup] подключение через DATABASE_URL");
     const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
     // Проверяем связь
     await pool.query("SELECT 1");

@@ -81,6 +81,7 @@ export function orderflowWindow(
 
 // Интервал свечей = выбранный таймфрейм (Binance klines interval).
 const CANDLE_INTERVAL: Record<string, string> = {
+  "30m": "30m",
   "5m": "5m",
   "15m": "15m",
   "1h": "1h",
@@ -145,7 +146,12 @@ export async function fetchOrderflowCandles(
   // Otherwise (e.g., after a fresh deploy or when data is sparse) fall back to a
   // direct Binance request to fill the gaps.
   const expected = CANDLES_IN_WINDOW[range] ?? 300;
-  if (rows.length >= expected) {
+  // Детекторы запрашивают 50–100 баров, а не весь экран карты (до 800).
+  const step = TF_MS[range] ?? (range === "30m" ? 1_800_000 : 60_000);
+  const requested = Math.ceil((toMs - fromMs) / step);
+  const complete = !live && requested > 0 && rows.length >= requested &&
+    rows[0].t.getTime() < fromMs + step && rows[rows.length - 1].t.getTime() >= toMs - step;
+  if (complete || rows.length >= expected) {
     const result = rows.map(r => ({
       t: r.t.getTime(),
       o: r.o,
@@ -1675,28 +1681,62 @@ export async function computeAbsorption(
 
   // 1. Получаем свечи.
   // live: false — см. computeDivergence: абсорбция тоже про закрытые свечи.
-  const candles = await fetchOrderflowCandles(symbol, exchange, range, fromMs, toMs, { live: false });
+  const days = range === "2d" ? 2 : range === "30d" ? 30 : 1;
+  const candles: OfCandle[] = [];
+  if (days === 1) {
+    candles.push(...await fetchOrderflowCandles(symbol, exchange, range, fromMs, toMs, { live: false }));
+  } else {
+    // Биржа не отдаёт фиксированные интервалы 2d и 30d. Складываем
+    // полные группы дневных свечей, оставляя пробел при нехватке истории.
+    const day = 86_400_000;
+    const step = days * day;
+    const batch = 900 * day;
+    for (let from = fromMs; from < toMs; from += batch) {
+      const daily = await fetchOrderflowCandles(symbol, exchange, "1d", from, Math.min(toMs, from + batch - 1), { live: false });
+      const groups = new Map<number, OfCandle[]>();
+      for (const candle of daily) {
+        const t = fromMs + Math.floor((candle.t - fromMs) / step) * step;
+        const group = groups.get(t) ?? [];
+        group.push(candle);
+        groups.set(t, group);
+      }
+      for (const [t, group] of groups) {
+        if (group.length !== days) continue;
+        candles.push({ t, o: group[0].o, c: group[days - 1].c,
+          h: Math.max(...group.map(c => c.h)), l: Math.min(...group.map(c => c.l)) });
+      }
+    }
+  }
   if (candles.length < lookback + minCandles) return null;
 
   // 2. Получаем footprint (buyVol, sellVol) для каждой свечи.
   // Группируем ObFootprint по свечным интервалам.
-  const stepMs = candles.length > 1 ? candles[1].t - candles[0].t : 60_000;
-  const from = new Date(fromMs);
+  // Отсчёт от открытия первой свечи. Сдвиг окна на несколько секунд
+  // иначе разносит один и тот же объём по двум разным свечам.
+  const origin = candles[0].t;
+  const stepMs = Math.min(...candles.slice(1).map((c, i) => c.t - candles[i].t));
+  const from = new Date(origin);
   const to = new Date(toMs);
-
-  // Считаем колонку свечи и сумму buy/sell для каждой.
-  const colExpr = Prisma.sql`floor((extract(epoch from "t") * 1000 - ${fromMs}) / ${stepMs})::int`;
   const exFilter = exchange === "all" ? Prisma.empty : Prisma.sql`AND "exchange" = ${exchange}`;
-
-  const fpRows = await prisma.$queryRaw<{ col: number; buy: number; sell: number }[]>`
-    SELECT ${colExpr} AS col,
-           SUM("buyVol")::float8 AS buy,
-           SUM("sellVol")::float8 AS sell
-    FROM "ObFootprint"
-    WHERE "symbol" = ${symbol} AND "t" >= ${from} AND "t" < ${to} ${exFilter}
-    GROUP BY col
-    ORDER BY col
-  `;
+  // На больших окнах используем тот же каскад, что в computeFootprint.
+  // Только целые бакеты. Пока агрегации пусты, доступны исходные строки.
+  const sources = [
+    ...(stepMs >= 3600000 && origin % 3600000 === 0 ? [Prisma.sql`"ObFootprintRollupH"`] : []),
+    ...(stepMs >= 300000 && origin % 300000 === 0 ? [Prisma.sql`"ObFootprintRollup"`] : []),
+    Prisma.sql`"ObFootprint"`,
+  ];
+  let fpRows: { col: number; buy: number; sell: number }[] = [];
+  for (const [i, table] of sources.entries()) {
+    const time = i === sources.length - 1 ? Prisma.sql`"t"` : Prisma.sql`"bucket"`;
+    fpRows = await prisma.$queryRaw<{ col: number; buy: number; sell: number }[]>`
+      SELECT floor((extract(epoch from ${time}) * 1000 - ${origin}) / ${stepMs})::int AS col,
+             SUM("buyVol")::float8 AS buy, SUM("sellVol")::float8 AS sell
+      FROM ${table}
+      WHERE "symbol" = ${symbol} AND ${time} >= ${from} AND ${time} < ${to} ${exFilter}
+      GROUP BY col
+    `;
+    if (fpRows.length) break;
+  }
 
   if (fpRows.length === 0) return null;
 
@@ -1707,8 +1747,10 @@ export async function computeAbsorption(
   const candleSell = new Array(candleCount).fill(0);
   const candleRange = candles.map((c) => c.h - c.l);
 
+  const byTime = new Map(candles.map((c, i) => [c.t, i]));
   for (const r of fpRows) {
-    const c = Math.max(0, Math.min(candleCount - 1, r.col));
+    const c = byTime.get(origin + r.col * stepMs);
+    if (c === undefined) continue;
     candleBuy[c] += r.buy;
     candleSell[c] += r.sell;
     candleVol[c] += r.buy + r.sell;

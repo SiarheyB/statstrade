@@ -5,9 +5,8 @@ import {
   mockGetAuthUser,
 } from '@/lib/__tests__/helpers/routeMocks';
 import { GET } from '@/app/api/exchanges/route';
-import * as exchangeToggle from '@/lib/exchangeToggle';
+import { mockExchangeToggle as exchangeToggle } from "@/lib/__tests__/helpers/routeMocks";
 
-const base = 'https://example.com/api/exchanges';
 
 describe('GET /api/exchanges', () => {
   beforeEach(() => {
@@ -17,7 +16,7 @@ describe('GET /api/exchanges', () => {
 
   it('returns 401 when not authenticated', async () => {
     asGuest();
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(401);
   });
 
@@ -28,7 +27,7 @@ describe('GET /api/exchanges', () => {
       { id: 'binance', label: 'Binance' },
       { id: 'okx', label: 'OKX' },
     ]);
-    const res = await GET(new Request(base));
+    const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.exchanges).toEqual([

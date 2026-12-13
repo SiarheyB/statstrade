@@ -34,10 +34,10 @@ describe("POST /api/auth/login", () => {
   beforeEach(() => {
     mockGetAuthUser.mockReset();
     mockPrisma.user.findUnique.mockReset();
-    ratelimitModule.rateLimit.mockReturnValue({ ok: true, retryAfterSec: 0 });
-    authModule.verifyPassword.mockReset();
-    authModule.createSessionCookie.mockReset();
-    authModule.createPendingCookie.mockReset();
+    vi.mocked(ratelimitModule.rateLimit).mockReturnValue({ ok: true, retryAfterSec: 0 });
+    vi.mocked(authModule.verifyPassword).mockReset();
+    vi.mocked(authModule.createSessionCookie).mockReset();
+    vi.mocked(authModule.createPendingCookie).mockReset();
   });
 
   it("returns 400 when body is malformed", async () => {
@@ -66,7 +66,7 @@ describe("POST /api/auth/login", () => {
 
   it("returns 429 when rate limit exceeded", async () => {
     asUser();
-    ratelimitModule.rateLimit.mockReturnValue({ ok: false, retryAfterSec: 60 });
+    vi.mocked(ratelimitModule.rateLimit).mockReturnValue({ ok: false, retryAfterSec: 60 });
     const res = await POST(
       new Request(base, { method: "POST", body: JSON.stringify({ email: "test@example.com", password: "password" }) })
     );
@@ -76,7 +76,7 @@ describe("POST /api/auth/login", () => {
   it("returns 400 with invalid credentials", async () => {
     asUser();
     mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", email: "test@example.com", password: "hashed", twoFactorEnabled: false, twoFactorSecret: null, name: "Test User", tokenVersion: 1 });
-    authModule.verifyPassword.mockResolvedValue(false);
+    vi.mocked(authModule.verifyPassword).mockResolvedValue(false);
     const res = await POST(
       new Request(base, { method: "POST", body: JSON.stringify({ email: "test@example.com", password: "wrong" }) })
     );
@@ -86,7 +86,7 @@ describe("POST /api/auth/login", () => {
   it("returns 200 with successful login (no 2FA)", async () => {
     asUser();
     mockPrisma.user.findUnique.mockResolvedValue({ id: "user-1", email: "test@example.com", password: "hashed", twoFactorEnabled: false, twoFactorSecret: null, name: "Test User", tokenVersion: 1 });
-    authModule.verifyPassword.mockResolvedValue(true);
+    vi.mocked(authModule.verifyPassword).mockResolvedValue(true);
     const res = await POST(
       new Request(base, { method: "POST", body: JSON.stringify({ email: "test@example.com", password: "password" }) })
     );
@@ -107,7 +107,7 @@ describe("POST /api/auth/login", () => {
       name: "Test User",
       tokenVersion: 1,
     });
-    authModule.verifyPassword.mockResolvedValue(true);
+    vi.mocked(authModule.verifyPassword).mockResolvedValue(true);
     const res = await POST(
       new Request(base, { method: "POST", body: JSON.stringify({ email: "test@example.com", password: "password" }) })
     );
@@ -118,7 +118,7 @@ describe("POST /api/auth/login", () => {
 
   it("returns 500 when unexpected error occurs", async () => {
     asUser();
-    ratelimitModule.rateLimit.mockReturnValue({ ok: true, retryAfterSec: 0 });
+    vi.mocked(ratelimitModule.rateLimit).mockReturnValue({ ok: true, retryAfterSec: 0 });
     mockPrisma.user.findUnique.mockRejectedValueOnce(new Error("Database error"));
     const res = await POST(
       new Request(base, { method: "POST", body: JSON.stringify({ email: "test@example.com", password: "password" }) })

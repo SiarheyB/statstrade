@@ -6,10 +6,12 @@ vi.mock('@/lib/sync', () => ({
 }));
 
 describe('scheduler', () => {
-  let startScheduler: () => Promise<void>;
+  let startScheduler: () => void;
   let mockedRunDueSyncs: ReturnType<typeof vi.fn>;
-  let setTimeoutSpy: ReturnType<typeof vi.spyOn>;
-  let setIntervalSpy: ReturnType<typeof vi.spyOn>;
+  const spyTimeout = () => vi.spyOn(globalThis, 'setTimeout');
+  let setTimeoutSpy: ReturnType<typeof spyTimeout>;
+  const spyInterval = () => vi.spyOn(globalThis, 'setInterval');
+  let setIntervalSpy: ReturnType<typeof spyInterval>;
 
   beforeEach(async () => {
     vi.resetModules(); // reset module-level `started` flag between tests
@@ -24,8 +26,8 @@ describe('scheduler', () => {
     mockedRunDueSyncs.mockResolvedValue({ advanced: [], failed: [], due: 0 });
 
     // Wrap the (already faked) timer globals so we can assert on their calls.
-    setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
-    setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    setTimeoutSpy = spyTimeout();
+    setIntervalSpy = spyInterval();
   });
 
   afterEach(() => {

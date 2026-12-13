@@ -76,20 +76,13 @@ export async function subscribe(followerId: string, leaderId: string, auto: bool
   if (!leader) return { ok: false, error: "not_found" };
   if (!leader.signalsOpen) return { ok: false, error: "not_open" };
 
-  const existing = await prisma.gameSubscription.findUnique({
+  const value = await prisma.gameSubscription.upsert({
     where: { leaderId_followerId: { leaderId, followerId } },
+    create: { leaderId, followerId, feePct: leader.signalFeePct, auto },
+    update: { auto },
+    select: { feePct: true },
   });
-  if (existing) {
-    // Повторная подписка — это переключение режима, а не ошибка: человек
-    // нажал ту же кнопку, значит хочет поменять автоматику.
-    await prisma.gameSubscription.update({ where: { id: existing.id }, data: { auto } });
-    return { ok: true, value: { feePct: existing.feePct } };
-  }
-
-  await prisma.gameSubscription.create({
-    data: { leaderId, followerId, feePct: leader.signalFeePct, auto },
-  });
-  return { ok: true, value: { feePct: leader.signalFeePct } };
+  return { ok: true, value };
 }
 
 export async function unsubscribe(followerId: string, leaderId: string): Promise<void> {
@@ -296,7 +289,7 @@ export async function payLeaderFee(
   signalId: string,
   profit: number,
 ): Promise<number> {
-  if (!(profit > 0)) return 0;
+  if (!Number.isFinite(profit) || !(profit > 0)) return 0;
 
   const signal = await prisma.gameSignal.findUnique({
     where: { id: signalId },

@@ -112,6 +112,18 @@ describe("fetchOrderflowCandles: живая свеча", () => {
     spy.mockRestore();
   });
 
+  it("не перезагружает короткое окно детектора, но добирает пропущенную свечу", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("[]"));
+    try {
+      mocks.obCandleFindMany.mockResolvedValue(rows.slice(0, 50));
+      await fetchOrderflowCandles("BTCUSDT", "binance-futures", "1h", 0, 50 * 3600000, { live: false });
+      expect(spy).not.toHaveBeenCalled();
+      mocks.obCandleFindMany.mockResolvedValue(rows.slice(0, 49));
+      await fetchOrderflowCandles("BTCUSDT", "binance-futures", "1h", 0, 50 * 3600000, { live: false });
+      expect(spy).toHaveBeenCalledOnce();
+    } finally { spy.mockRestore(); }
+  });
+
   it("с live:false в сеть не ходит", async () => {
     mocks.obCandleFindMany.mockResolvedValue(rows);
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
@@ -461,13 +473,13 @@ describe("computeFootprint: выбор уровня каскада", () => {
   };
 
   it("свечи от часа и выше читают часовой уровень", async () => {
-    mocks.queryRaw.mockResolvedValue([{ candle: 0n, price: 100, buy: 1, sell: 2 }]);
+    mocks.queryRaw.mockResolvedValue([{ candle: BigInt(0), price: 100, buy: 1, sell: 2 }]);
     await computeFootprint("BTCUSDT", "binance-futures", "1d", 0, 86_400_000);
     expect(tableOf(0)).toContain("ObFootprintRollupH");
   });
 
   it("мелкие свечи читают пятиминутный уровень", async () => {
-    mocks.queryRaw.mockResolvedValue([{ candle: 0n, price: 100, buy: 1, sell: 2 }]);
+    mocks.queryRaw.mockResolvedValue([{ candle: BigInt(0), price: 100, buy: 1, sell: 2 }]);
     await computeFootprint("BTCUSDT", "binance-futures", "5m", 0, 300_000);
     expect(tableOf(0)).toContain('"ObFootprintRollup"');
   });
@@ -475,7 +487,7 @@ describe("computeFootprint: выбор уровня каскада", () => {
   it("спускается на пятиминутный, пока часовой не наполнен", async () => {
     mocks.queryRaw
       .mockResolvedValueOnce([]) // часовой пуст
-      .mockResolvedValueOnce([{ candle: 0n, price: 100, buy: 1, sell: 2 }]);
+      .mockResolvedValueOnce([{ candle: BigInt(0), price: 100, buy: 1, sell: 2 }]);
     const fp = await computeFootprint("BTCUSDT", "binance-futures", "1d", 0, 86_400_000);
     expect(fp).not.toBeNull();
     expect(tableOf(0)).toContain("ObFootprintRollupH");

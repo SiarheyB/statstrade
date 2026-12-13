@@ -10,7 +10,7 @@ const asset: Asset = {
   name: "Test Co",
   assetClass: "stock",
   correlationGroup: "tech_stocks",
-  baseVolatility: 0.32,
+  startPrice: 100, baseVolatility: 0.32,
   baseDrift: 0.09,
   tickSize: 0.01,
   tradingHours: "session",
@@ -101,7 +101,7 @@ describe("simulateTick", () => {
     let ups = 0;
     for (let i = 0; i < trials; i++) {
       const price = simulateTick({
-        asset: { ...asset, baseDrift: 0.5, baseVolatility: 0.05 }, // сильный снос, малая волатильность
+        asset: { ...asset, baseDrift: 0.5, startPrice: 100, baseVolatility: 0.05 }, // сильный снос, малая волатильность
         currentPrice: 100,
         dtYears,
         regime: NEUTRAL_REGIME,

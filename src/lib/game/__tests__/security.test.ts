@@ -128,6 +128,6 @@ describe("потолок роста эквити считается от вре�
   it("бесконечность и мусор не проходят", () => {
     expect(clampSnapshot({ ...base, equity: Infinity }, 10_000).equity).toBeLessThan(1e12);
     expect(clampSnapshot({ ...base, equity: NaN }, 10_000).equity).toBe(0);
-    expect(clampSnapshot({ ...base, prestige: NaN }, 10_000).prestige).toBe(0);
+    expect(clampSnapshot({ ...base, equity: 10000, prestige: NaN }, 10_000).prestige).toBe(0);
   });
 });

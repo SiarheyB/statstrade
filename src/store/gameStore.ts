@@ -24,7 +24,7 @@ import { validateOrder } from "@/engine/player/pendingOrders";
 import { sponsorOffer, WIPEOUT_PRESTIGE_PENALTY } from "@/engine/player/bailout";
 import { freshStreak, streakReward, touchStreak } from "@/engine/player/achievements";
 import { freshTaxState } from "@/engine/economy/taxes";
-import { advanceAvailable, freshCareer, getJob, hireError, isEmployed, jobAvailable, JOBS } from "@/engine/player/jobs";
+import { advanceAvailable, freshCareer, getJob, hireError, isEmployed } from "@/engine/player/jobs";
 import { botRecord } from "@/engine/player/algoBots";
 import { makeRegime } from "@/engine/market/marketRegime";
 import { TRADING_STYLE_CONFIGS } from "@/engine/entities/tradingStyleConfigs";
@@ -494,6 +494,7 @@ interface GameStoreState {
   updateJournalEntry: (entryId: string, patch: { tags?: string[]; note?: string }) => void;
   completeOnboarding: () => void;
   acceptDisclaimer: () => void;
+  resetProgress: () => Promise<void>;
   persistNow: () => Promise<void>;
   /**
    * Объявить себя банкротом.
@@ -530,6 +531,7 @@ let tickHandle: ReturnType<typeof setInterval> | null = null;
 let lastTickAt = 0;
 let autosaveHandle: ReturnType<typeof setInterval> | null = null;
 let worldSyncHandle: ReturnType<typeof setInterval> | null = null;
+let quoteRequest: Promise<Awaited<ReturnType<typeof fetchQuotes>>> | null = null;
 let quotesHandle: ReturnType<typeof setInterval> | null = null;
 let botCandlesHandle: ReturnType<typeof setInterval> | null = null;
 
@@ -559,10 +561,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   refreshQuotes: async () => {
+    if (quoteRequest) {
+      await quoteRequest;
+      return;
+    }
+    const ids = get().game.activeAssets.map((a) => a.id);
+    const newsSince = get().game.newsFeed[0]?.timestamp;
+    const pending = fetchQuotes(ids, newsSince ? newsSince + 1 : undefined);
+    quoteRequest = pending;
+    const data = await pending;
+    if (quoteRequest !== pending) return;
+    quoteRequest = null;
     const { game } = get();
-    const ids = game.activeAssets.map((a) => a.id);
-    const newsSince = game.newsFeed[0]?.timestamp;
-    const data = await fetchQuotes(ids, newsSince ? newsSince + 1 : undefined);
     if (!data) return;
 
     const prices: Record<string, number> = { ...game.prices };
@@ -767,6 +777,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   stopTicking: () => {
+    quoteRequest = null;
     if (tickHandle) {
       clearInterval(tickHandle);
       tickHandle = null;

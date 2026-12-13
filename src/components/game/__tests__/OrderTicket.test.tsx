@@ -14,7 +14,7 @@ const asset: Asset = {
   name: "Test Co",
   assetClass: "stock",
   correlationGroup: "tech_stocks",
-  baseVolatility: 0.32,
+  startPrice: 100, baseVolatility: 0.32,
   baseDrift: 0.09,
   tickSize: 0.01,
   tradingHours: "session",

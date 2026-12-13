@@ -3,9 +3,9 @@ import { evaluateDaily, freshDailyState, isComplete, taskProgress, tasksForDay, 
 import type { Asset, JournalEntry, Position } from "@/engine/entities/types";
 
 const assets: Asset[] = [
-  { id: "A", symbol: "A", name: "A", assetClass: "stock", sector: "tech", correlationGroup: "t", baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
-  { id: "B", symbol: "B", name: "B", assetClass: "stock", sector: "energy", correlationGroup: "e", baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
-  { id: "C", symbol: "C", name: "C", assetClass: "stock", sector: "tech", correlationGroup: "t", baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
+  { id: "A", symbol: "A", name: "A", assetClass: "stock", sector: "tech", correlationGroup: "t", startPrice: 100, baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
+  { id: "B", symbol: "B", name: "B", assetClass: "stock", sector: "energy", correlationGroup: "e", startPrice: 100, baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
+  { id: "C", symbol: "C", name: "C", assetClass: "stock", sector: "tech", correlationGroup: "t", startPrice: 100, baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
 ];
 
 function entry(gameDay: number, rMultiple = 0.5, pnl = 100): JournalEntry {

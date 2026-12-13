@@ -11,7 +11,8 @@
 // Четыре вещи в одном месте, потому что они об одном — о деньгах, которых
 // сейчас нет: кредит, облигация (одолжить банку под купон), акция (доля в
 // банке) и витрина изъятого у неплательщиков.
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { useBankData } from "./useBankData";
 import { useMarketClock } from "@/lib/game/useMarketClock";
 import { Building2, Landmark, PiggyBank, ShieldAlert, TrendingUp, Wallet } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
@@ -65,7 +66,6 @@ interface BankData {
 
 export default function BankPanel() {
   const { t } = useI18n();
-  const equity = useGameStore((s) => s.game.account.equity);
   const wallet = useGameStore((s) => s.game.wallet);
   const bankruptcies = useGameStore((s) => s.game.career.bankruptcies);
   const owned = useGameStore((s) => s.game.lifestyle.ownedItemIds);
@@ -73,8 +73,7 @@ export default function BankPanel() {
   const applyWorldCash = useGameStore((s) => s.applyWorldCash);
   const moveToWalletFromWorld = useGameStore((s) => s.creditWallet);
 
-  const [data, setData] = useState<BankData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, load } = useBankData<BankData>(`/api/game/bank?bankruptcies=${bankruptcies}`);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
@@ -84,18 +83,6 @@ export default function BankPanel() {
   const [bondTerm, setBondTerm] = useState(30);
   const [shareQty, setShareQty] = useState("");
   const [section, setSection] = useState<"credit" | "bonds" | "shares" | "auction" | "mine">("credit");
-
-  const load = useCallback(async () => {
-    // equity сюда больше не отправляется: сервер сам знает её из последней
-    // синхронизации — это и есть тот параметр, который раньше подделывался.
-    const res = await fetch(`/api/game/bank?bankruptcies=${bankruptcies}`);
-    if (res.ok) setData((await res.json()) as BankData);
-    setLoading(false);
-  }, [equity, bankruptcies]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   async function act(body: Record<string, unknown>, onOk: (data: Record<string, number | string>) => void) {
     setBusy(true);
@@ -113,13 +100,20 @@ export default function BankPanel() {
       }
       onOk(json);
       await load();
+    } catch {
+      setMessage(t("game.bank.failed"));
     } finally {
       setBusy(false);
     }
   }
 
   if (loading) return <div className="card p-4 text-xs text-faint">{t("game.world.loading")}</div>;
-  if (!data) return <div className="card p-4 text-sm text-loss">{t("game.bank.failed")}</div>;
+  if (!data) return (
+    <div role="alert" className="card p-4 text-sm text-loss">
+      {t("game.bank.failed")}
+      <button type="button" className="ml-3 text-accent" onClick={load}>{t("game.world.refresh")}</button>
+    </div>
+  );
 
   const { bank, credit } = data;
   // Акция и облигация банка торгуются на бирже наравне с остальными
@@ -510,7 +504,8 @@ function AuctionRow({
   const [bid, setBid] = useState<string>(String(row.minNextBid));
   const [busy, setBusy] = useState(false);
 
-  const msLeft = row.auctionEndsAt - (now || Date.now());
+  const [mountedAt] = useState(Date.now);
+  const msLeft = row.auctionEndsAt - (now || mountedAt);
   const over = msLeft <= 0;
   const hoursLeft = Math.max(0, Math.ceil(msLeft / (60 * 60 * 1000)));
   const bidNum = Number(bid);

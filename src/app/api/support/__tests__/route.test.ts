@@ -16,10 +16,12 @@ import * as ratelimit from "@/lib/ratelimit";
 
 // Augment shared prisma mock with the support models.
 mockPrisma.supportTicket = {
+  ...mockPrisma.supportTicket,
   findMany: vi.fn().mockResolvedValue([]),
   create: vi.fn().mockResolvedValue({}),
 };
 mockPrisma.supportMessage = {
+  ...mockPrisma.supportMessage,
   groupBy: vi.fn().mockResolvedValue([]),
   count: vi.fn().mockResolvedValue(0),
 };

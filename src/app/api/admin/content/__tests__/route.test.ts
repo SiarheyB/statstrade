@@ -40,7 +40,7 @@ describe("POST /api/admin/content", () => {
     asAdmin();
     asGuest();
     const { refreshNews } = await import("@/lib/news");
-    vi.mocked(refreshNews).mockResolvedValue([{ added: 3 }]);
+    vi.mocked(refreshNews).mockResolvedValue([{ source: "test", added: 3 }]);
     const res = await POST(new Request(base, { method: "POST", body: JSON.stringify({ feed: "news" }) }));
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -52,7 +52,7 @@ describe("POST /api/admin/content", () => {
     asAdmin();
     asGuest();
     const { refreshCalendar } = await import("@/lib/econcal");
-    vi.mocked(refreshCalendar).mockResolvedValueOnce([{ upserted: 5 }]);
+    vi.mocked(refreshCalendar).mockResolvedValueOnce([{ feed: "test", upserted: 5 }]);
     const res = await POST(new Request(base, { method: "POST", body: JSON.stringify({ feed: "econcal" }) }));
     expect(res.status).toBe(200);
     const body = await res.json();

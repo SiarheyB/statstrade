@@ -5,7 +5,7 @@ import {
   mockGetAuthUser,
 } from '@/lib/__tests__/helpers/routeMocks';
 import { GET } from '@/app/api/news/route';
-import * as newsModule from '@/lib/news';
+import { mockNews as newsModule } from "@/lib/__tests__/helpers/routeMocks";
 
 const base = 'https://example.com/api/news';
 

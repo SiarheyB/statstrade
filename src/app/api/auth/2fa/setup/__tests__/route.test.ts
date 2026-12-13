@@ -18,7 +18,6 @@ vi.mock("@/lib/totp", async (importOriginal) => ({
   otpauthURL: vi.fn().mockReturnValue("otpauth://totp/..."),
 }));
 
-const base = "https://example.com/api/auth/2fa/setup";
 
 describe("POST /api/auth/2fa/setup", () => {
   beforeEach(() => {
@@ -31,18 +30,18 @@ describe("POST /api/auth/2fa/setup", () => {
 
   it("returns 401 when not authenticated", async () => {
     asGuest();
-    const res = await POST(new Request(base, { method: "POST" }));
+    const res = await POST();
     expect(res.status).toBe(401);
   });
 
   it("rejects when 2FA is already enabled", async () => {
     mockPrisma.user.findUnique.mockResolvedValue({ twoFactorEnabled: true });
-    const res = await POST(new Request(base, { method: "POST" }));
+    const res = await POST();
     expect(res.status).toBe(400);
   });
 
   it("returns secret, otpauth and qr on the happy path", async () => {
-    const res = await POST(new Request(base, { method: "POST" }));
+    const res = await POST();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.secret).toBe("SECRETB32");

@@ -97,6 +97,7 @@ export async function getBank() {
   try {
     return await prisma.gameBank.create({
       data: {
+        id: "world",
         capital: DEFAULT_BANK_CAPITAL * (1 - CENTRAL_BANK_TRADING_SHARE),
         tradingPool: DEFAULT_BANK_CAPITAL * CENTRAL_BANK_TRADING_SHARE,
         totalShares: BANK_TOTAL_SHARES,
@@ -461,60 +462,40 @@ export async function tradeBankShares(
   quantity: number,
   marketPrice: number,
 ): Promise<BankResult<{ shares: number; price: number; total: number }>> {
-  const bank = await getBank();
-  const price = marketPrice > 0 ? marketPrice : bookValuePerShare(bank);
-  const holding = await prisma.gameBankShare.findUnique({ where: { playerId } });
-  const owned = holding?.shares ?? 0;
-
-  if (quantity > 0) {
-    // В казне ограниченное число акций: банк не печатает их бесконечно.
-    const available = bank.totalShares - bank.sharesSold;
-    if (quantity > available) return { ok: false, error: "sold_out" };
-    const total = price * quantity;
-    // ГЛАВНАЯ ПРОВЕРКА ЭТОЙ ФУНКЦИИ. Покупка раньше увеличивала капитал
-    // банка безусловно — деньги за акции не откуда-то, а из воздуха. Продажа
-    // того же пакета следующим вызовом превращала его в pendingPayout, то
-    // есть buy→sell был печатным станком без единого шага, где хоть что-то
-    // проверялось. Общая стоимость купленного (по цене входа, не текущей)
-    // не может превышать эквити покупателя.
-    const alreadyInvested = (holding?.avgPrice ?? 0) * owned;
-    if (alreadyInvested + total > (await playerEquity(playerId))) return { ok: false, error: "too_small" };
-    const avgPrice = owned > 0 ? ((holding?.avgPrice ?? 0) * owned + total) / (owned + quantity) : price;
-    await prisma.$transaction([
-      prisma.gameBankShare.upsert({
+  const { id } = await getBank();
+  // Сериализуем сделки с общим выпуском до чтения остатка и цены.
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "GameBank" WHERE id = ${id} FOR UPDATE`;
+    const bank = await tx.gameBank.findUniqueOrThrow({ where: { id } });
+    const price = marketPrice > 0 ? marketPrice : bookValuePerShare(bank);
+    const holding = await tx.gameBankShare.findUnique({ where: { playerId } });
+    const owned = holding?.shares ?? 0;
+    const delta = Math.max(-owned, quantity);
+    if (!Number.isFinite(delta) || !delta || !Number.isFinite(price) || price <= 0) {
+      return { ok: false, error: "too_small" };
+    }
+    const shares = owned + delta;
+    const total = price * Math.abs(delta);
+    if (delta > 0) {
+      if (delta > bank.totalShares - bank.sharesSold) return { ok: false, error: "sold_out" };
+      const player = await tx.gamePlayer.findUnique({ where: { id: playerId }, select: { equity: true } });
+      const invested = (holding?.avgPrice ?? 0) * owned + total;
+      if (!player || invested > player.equity) return { ok: false, error: "too_small" };
+      await tx.gameBankShare.upsert({
         where: { playerId },
-        create: { playerId, shares: quantity, avgPrice: price },
-        update: { shares: owned + quantity, avgPrice },
-      }),
-      prisma.gameBank.update({
-        where: { id: bank.id },
-        // Деньги за акции идут в капитал: это и есть выпуск акций.
-        data: { sharesSold: { increment: quantity }, capital: { increment: total } },
-      }),
-    ]);
-    return { ok: true, value: { shares: owned + quantity, price, total } };
-  }
-
-  const sell = Math.min(owned, -quantity);
-  if (!(sell > 0)) return { ok: false, error: "too_small" };
-  const total = price * sell;
-  // Списываем бумаги ЗАЯВКОЙ: условие «их и правда столько» стоит в самом
-  // апдейте. Без него два одновременных запроса на продажу всего пакета
-  // проходили проверку оба — игрок получал деньги дважды, а капитал банка
-  // уменьшался дважды за один и тот же пакет.
-  const sold = await prisma.gameBankShare.updateMany({
-    where: { playerId, shares: { gte: sell } },
-    data: { shares: { decrement: sell } },
+        create: { playerId, shares, avgPrice: price },
+        update: { shares, avgPrice: invested / shares },
+      });
+    } else {
+      await tx.gameBankShare.update({ where: { playerId }, data: { shares } });
+      await tx.gamePlayer.update({ where: { id: playerId }, data: { pendingPayout: { increment: total } } });
+    }
+    await tx.gameBank.update({
+      where: { id },
+      data: { sharesSold: { increment: delta }, capital: { increment: price * delta } },
+    });
+    return { ok: true, value: { shares, price, total } };
   });
-  if (sold.count === 0) return { ok: false, error: "too_small" };
-  await prisma.$transaction([
-    prisma.gameBank.update({
-      where: { id: bank.id },
-      data: { sharesSold: { decrement: sell }, capital: { decrement: total } },
-    }),
-    prisma.gamePlayer.update({ where: { id: playerId }, data: { pendingPayout: { increment: total } } }),
-  ]);
-  return { ok: true, value: { shares: owned - sell, price, total } };
 }
 
 // ── Аукцион изъятого ─────────────────────────────────────────────────────
@@ -621,25 +602,37 @@ export async function settleAuctions(now = Date.now()): Promise<number> {
 
     // Заявка на закрытие: два параллельных вызова (лот читают отовсюду —
     // витрина, синк, бот) не должны закрыть один аукцион дважды.
-    const claimed = await prisma.gameRepossessed.updateMany({
-      where: { id: row.id, soldAt: null },
-      data: { soldToId: row.highestBidderId, soldAt: new Date(now) },
-    });
-    if (claimed.count === 0) continue;
-
     const bank = await getBank();
-    const winner = await prisma.gamePlayer.findUnique({ where: { id: row.highestBidderId }, select: { wonItems: true } });
-    const already: string[] = winner?.wonItems ? (JSON.parse(winner.wonItems) as string[]) : [];
-    await prisma.$transaction([
-      // Выручка от продажи залога возвращается в капитал: именно ради неё
-      // банк и берёт обеспечение.
-      prisma.gameBank.update({ where: { id: bank.id }, data: { capital: { increment: row.highestBid } } }),
-      prisma.gamePlayer.update({
-        where: { id: row.highestBidderId },
-        data: { wonItems: JSON.stringify([...already, row.itemId]) },
-      }),
-    ]);
-    settled++;
+    const winnerId = row.highestBidderId;
+    const bid = row.highestBid;
+    const sold = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.gameRepossessed.updateMany({
+        where: { id: row.id, soldAt: null, highestBidderId: winnerId, highestBid: bid, auctionEndsAt: row.auctionEndsAt },
+        data: { soldToId: winnerId, soldAt: new Date(now) },
+      });
+      if (!claimed.count) return false;
+      // Два лота одного игрока могут закрываться одновременно. Читаем список
+      // под блокировкой, иначе второй приз перезапишет первый.
+      const [winner] = await tx.$queryRaw<{ wonItems: string | null }[]>`
+        SELECT "wonItems" FROM "GamePlayer" WHERE id = ${winnerId} FOR UPDATE
+      `;
+      // Победитель мог удалить аккаунт до окончания торгов.
+      if (!winner) {
+        await tx.gameRepossessed.update({
+          where: { id: row.id },
+          data: { soldAt: null, soldToId: null, highestBid: null, highestBidderId: null, auctionEndsAt: new Date(now + AUCTION_DURATION_MS) },
+        });
+        return false;
+      }
+      const items: string[] = winner.wonItems ? JSON.parse(winner.wonItems) : [];
+      await tx.gamePlayer.update({
+        where: { id: winnerId },
+        data: { wonItems: JSON.stringify([...items, row.itemId]) },
+      });
+      await tx.gameBank.update({ where: { id: bank.id }, data: { capital: { increment: bid } } });
+      return true;
+    });
+    if (sold) settled++;
   }
   return settled;
 }

@@ -259,4 +259,23 @@ describe("computeAbsorption", () => {
     expect(result).not.toBeNull();
     expect(result!.signals.length).toBe(2);
   });
+  it("uses hourly rollups and falls back to 5m before raw footprint", async () => {
+    const candles = makeCandles(25, 10, 1, 21, 2).map((c, i) => ({...c,t:new Date(i*3600000)}));
+    mocks.findMany.mockResolvedValue(candles);
+    mocks.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{col:0,buy:5,sell:4}]);
+    await computeAbsorption("BTCUSDT","bybit","1h",0,25*3600000);
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(2);
+    expect(mocks.queryRaw.mock.calls[0]).toContain('"ObFootprintRollupH"');
+    expect(mocks.queryRaw.mock.calls[1]).toContain('"ObFootprintRollup"');
+  });
+  it.each([2, 30])("aggregates complete %i-day bars without falling back to 1m", async (days) => {
+    const day = 86400000;
+    const rows = makeCandles(days * 15, 10, 1, 0, 0).map((c, i) => ({...c,t:new Date(i*day)}));
+    mocks.findMany.mockResolvedValue(rows);
+    mocks.queryRaw.mockResolvedValue([{col:0,buy:5,sell:4}]);
+    const result = await computeAbsorption("BTCUSDT","bybit",days+"d",0,15*days*day-1);
+    expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({interval:"1d"})}));
+    expect(result).not.toBeNull();
+    expect(mocks.queryRaw.mock.calls[0]).toContain(days * day);
+  });
 });

@@ -1,3 +1,6 @@
+import { freshLifestyle } from "@/engine/economy/shop";
+import { freshContractState } from "@/engine/player/contracts";
+import { freshPerkState } from "@/engine/player/perks";
 // Требует настоящий (пусть и in-memory) IndexedDB — jsdom его не даёт.
 import "fake-indexeddb/auto";
 import { describe, it, expect, beforeEach } from "vitest";
@@ -32,6 +35,10 @@ function makeSave(gameElapsedMs: number, overrides: Partial<SaveGame> = {}): Sav
     unlockedMarkets: ["stock"],
     gameCalendarDay: 0,
     gameElapsedMs,
+    lastDividendQuarter: 0, lifestyle: freshLifestyle(), lastUpkeepMonth: 0,
+    newsFeed: [], dayStartEquity: 10000, bots: [], drawings: {},
+    contracts: freshContractState(), perks: freshPerkState(),
+    daily: { day: 0, completedIds: [] },
     onboardingDone: false,
     disclaimerSeen: false,
     ...overrides,

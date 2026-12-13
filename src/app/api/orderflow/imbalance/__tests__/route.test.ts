@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   getAuthUser: vi.fn<() => Promise<unknown>>(),
 }));
 
+vi.mock("@/lib/featureConfig", () => ({ getFeatureConfig: async () => ({ enabled: true }) }));
+
 vi.mock("@/lib/orderflow", () => ({
   computeImbalance: mocks.computeImbalance,
   computeSpeedOfTape: mocks.computeSpeedOfTape,
@@ -126,5 +128,18 @@ describe("GET /api/orderflow/imbalance", () => {
 
     const res = await GET(makeReq("http://localhost/api/orderflow/imbalance?symbol=ADAUSDT&exchange=binance-futures&period=24h"));
     expect(res.status).toBe(500);
+  });
+  it("shares one calculation across simultaneous requests", async () => {
+    mocks.getAuthUser.mockResolvedValue({ id: "1" });
+    mocks.computeImbalance.mockResolvedValue(null);
+    const responses = await Promise.all(Array.from({ length: 10 }, () =>
+      GET(makeReq("http://localhost/api/orderflow/imbalance?symbol=DOGEUSDT"))));
+    expect(responses.every(r => r.status === 200)).toBe(true);
+    expect(mocks.computeImbalance).toHaveBeenCalledTimes(1);
+  });
+  it("rejects malformed input before computing", async () => {
+    mocks.getAuthUser.mockResolvedValue({ id: "1" });
+    const res = await GET(makeReq("http://localhost/?symbol=BTCUSDT&period=constructor"));
+    expect(res.status).toBe(400);
   });
 });

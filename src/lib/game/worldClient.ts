@@ -110,7 +110,7 @@ async function post<T>(url: string, body: unknown): Promise<{ ok: true; data: T 
 
 export async function fetchWorld(): Promise<WorldState | null> {
   try {
-    const res = await fetch("/api/game/world");
+    const res = await fetch("/api/game/world", { signal: AbortSignal.timeout(15000) });
     if (!res.ok) return null;
     return (await res.json()) as WorldState;
   } catch {
@@ -200,7 +200,7 @@ export async function fetchQuotes(assetIds: string[], newsSince?: number): Promi
   try {
     const params = new URLSearchParams({ assets: assetIds.join(",") });
     if (newsSince) params.set("newsSince", String(newsSince));
-    const res = await fetch(`/api/game/quotes?${params.toString()}`);
+    const res = await fetch(`/api/game/quotes?${params.toString()}`, { signal: AbortSignal.timeout(12000) });
     if (!res.ok) return null;
     return (await res.json()) as QuotesResponse;
   } catch {
@@ -231,7 +231,7 @@ export type CandleLoad =
 
 export async function loadCandles(assetId: string, tf: string, limit: number): Promise<CandleLoad> {
   try {
-    const res = await fetch(`/api/game/candles?assetId=${encodeURIComponent(assetId)}&tf=${encodeURIComponent(tf)}&limit=${limit}`);
+    const res = await fetch(`/api/game/candles?assetId=${encodeURIComponent(assetId)}&tf=${encodeURIComponent(tf)}&limit=${limit}`, { signal: AbortSignal.timeout(12000) });
     if (!res.ok) return { ok: false, status: res.status };
     const data = (await res.json()) as { candles?: ServerCandle[] };
     return { ok: true, candles: data.candles ?? [] };

@@ -22,7 +22,7 @@ function mockFetch(
   links: Array<Record<string, unknown>> = [],
   accounts: Array<Record<string, unknown>> = ACCOUNTS,
 ) {
-  const fn = vi.fn((url: string) => {
+  const fn = vi.fn((url: string, _init?: RequestInit) => {
     if (url.includes("/api/features")) {
       return Promise.resolve({
         ok: true,
@@ -154,7 +154,7 @@ describe("MentorShareSettings", () => {
     });
 
     const post = fetchMock.mock.calls.find((c) => c[1]?.method === "POST");
-    expect(JSON.parse(post![1].body as string)).toEqual({ accountId: "a2" });
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ accountId: "a2" });
   });
 
   it("показывает у ссылки, чей это счёт, и помечает удалённый", async () => {
@@ -209,7 +209,7 @@ describe("MentorShareSettings", () => {
     });
 
     const post = fetchMock.mock.calls.find((c) => c[1]?.method === "POST");
-    expect(JSON.parse(post![1].body as string)).toEqual({
+    expect(JSON.parse(post![1]!.body as string)).toEqual({
       periodFrom: "2026-06-01",
       periodTo: "2026-06-30",
     });
@@ -239,7 +239,7 @@ describe("MentorShareSettings", () => {
     });
 
     const post = fetchMock.mock.calls.find((c) => c[1]?.method === "POST");
-    expect(JSON.parse(post![1].body as string)).toEqual({});
+    expect(JSON.parse(post![1]!.body as string)).toEqual({});
   });
 
   it("отправляет выбранный срок жизни", async () => {
@@ -257,7 +257,7 @@ describe("MentorShareSettings", () => {
     });
 
     const post = fetchMock.mock.calls.find((c) => c[1]?.method === "POST");
-    expect(JSON.parse(post![1].body as string)).toEqual({ ttlUnit: "days", ttlValue: 102 });
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ ttlUnit: "days", ttlValue: 102 });
   });
 
   it("показывает у ссылки, когда она истекает или уже истекла", async () => {

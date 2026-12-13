@@ -33,7 +33,7 @@ describe("getNetStopsCount", () => {
     vi.clearAllMocks();
     mocks.cacheGet.mockReturnValue(undefined);
     mocks.riskPerTradeAmount.mockReturnValue(1000);
-    mocks.parseRiskProfile.mockImplementation(() => ({ enabled: true }));
+    mocks.parseRiskProfile.mockImplementation(mocks.defaultRiskProfile);
     mocks.accFindFirst.mockResolvedValue({ id: "acc" });
     mocks.riskFindFirst.mockResolvedValue(null);
     mocks.accFindUnique.mockResolvedValue({ capital: 10000 });

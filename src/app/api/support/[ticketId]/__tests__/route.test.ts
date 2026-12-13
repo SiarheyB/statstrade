@@ -37,10 +37,12 @@ const mockMsg = {
 
 // Augment shared prisma mock with the support models.
 mockPrisma.supportTicket = {
+  ...mockPrisma.supportTicket,
   findFirst: vi.fn().mockResolvedValue(null),
   update: vi.fn().mockResolvedValue({}),
 };
 mockPrisma.supportMessage = {
+  ...mockPrisma.supportMessage,
   findMany: vi.fn().mockResolvedValue([]),
   updateMany: vi.fn().mockResolvedValue({ count: 0 }),
   create: vi.fn().mockResolvedValue(mockMsg as any),

@@ -27,29 +27,16 @@ export default async function Home() {
   const session = await getSession();
   if (session) redirect("/dashboard");
 
-  const { t } = await getServerT();
-  const [locale, timezone] = await Promise.all([getLocale(), getTimezone()]);
-
-  // Рыночный блок не должен ронять лендинг: если БД или фиды недоступны,
-  // страница просто рисуется без него.
-  const landing = await getLandingData(locale).catch(() => null);
-
-  // Список бирж — из единого источника (SUPPORTED_EXCHANGES) с учётом
-  // админ-тумблеров: новые/выключенные биржи попадают на лендинг сами, без
-  // правки текстов. Если БД недоступна — фолбэк на полный статичный список.
-  const exchangeNames = await getEnabledExchangeMetas()
-    .then((metas) => metas.map((m) => m.name))
-    .catch(() => Object.values(SUPPORTED_EXCHANGES).map((m) => m.name));
-
-  // Раздел выключен админом — блок прячется целиком, как и в самом кабинете:
-  // рекламировать то, что за дверью 404, было бы враньём.
-  const gameEnabled = await getFeatureConfig("game").then((f) => f.enabled).catch(() => false);
-  // Отдельно от общего выключателя: пока мир обкатывается на себе и ботах
-  // (gamePublicAccess выключен), блок остаётся на лендинге, но зовёт не
-  // «войти», а честно говорит «скоро» — иначе гость регистрируется по
-  // кнопке и упирается в «недоступно для обычных пользователей» в кабинете.
-  const gamePublicAccess = await getFeatureConfig("gamePublicAccess").then((f) => f.enabled).catch(() => false);
-
+  const [{ t }, locale, timezone] = await Promise.all([getServerT(), getLocale(), getTimezone()]);
+  // Независимые источники грузим одновременно. При сбое флаги закрыты.
+  const [landing, exchangeNames, gameEnabled, gamePublicAccess] = await Promise.all([
+    getLandingData(locale).catch(() => null),
+    getEnabledExchangeMetas()
+      .then((metas) => metas.map((m) => m.name))
+      .catch(() => Object.values(SUPPORTED_EXCHANGES).map((m) => m.name)),
+    getFeatureConfig("game").then((f) => f.enabled).catch(() => false),
+    getFeatureConfig("gamePublicAccess").then((f) => f.enabled).catch(() => false),
+  ]);
 
   return (
     <div className="flex flex-col min-h-screen">

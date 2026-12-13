@@ -68,6 +68,7 @@ export default function WorldPanel({
   const withdrawFromFund = useGameStore((s) => s.withdrawFromFund);
   const payoutFund = useGameStore((s) => s.payoutFund);
 
+  const [failed, setFailed] = useState(false);
   const [world, setWorld] = useState<WorldState | null>(null);
   const [section, setSection] = useState<Section>("ranking");
   const [rankingTab, setRankingTab] = useState<"players" | "funds">("players");
@@ -83,6 +84,7 @@ export default function WorldPanel({
 
   const reload = useCallback(async () => {
     const data = await fetchWorld();
+    setFailed(!data);
     if (data) {
       setWorld(data);
     }
@@ -93,10 +95,11 @@ export default function WorldPanel({
     (async () => {
       // Перед первым чтением отправляем свои цифры: иначе игрок увидит себя в
       // рейтинге с прошлыми показателями или вовсе без профиля.
-      await syncWorld();
-      const data = await fetchWorld();
-      if (alive && data) {
-        setWorld(data);
+      try {
+        await syncWorld();
+        if (alive) await reload();
+      } catch {
+        if (alive) setFailed(true);
       }
     })();
     // Мир обновляется, пока вкладка открыта: чужие сделки и займы должны
@@ -119,11 +122,19 @@ export default function WorldPanel({
       setMessage(result.ok ? t(successKey) : result.error);
       await syncWorld();
       await reload();
+    } catch {
+      setMessage(t("common.error"));
     } finally {
       setBusy(false);
     }
   }
 
+  if (!world && failed) {
+    return <div role="alert" className="card p-4 text-sm text-loss">
+      {t("common.error")}
+      <button className="ml-3 text-accent" type="button" onClick={reload}>{t("game.world.refresh")}</button>
+    </div>;
+  }
   if (!world) {
     return <div className="card p-6 text-sm text-faint">{t("game.world.loading")}</div>;
   }

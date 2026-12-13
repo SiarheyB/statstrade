@@ -1,3 +1,6 @@
+import { freshStreak } from "@/engine/player/achievements";
+import { freshTaxState } from "@/engine/economy/taxes";
+import { freshCareer } from "@/engine/player/jobs";
 import { describe, it, expect } from "vitest";
 import { catchUp, firstTouch, MIN_REPORT_MS } from "@/engine/offline";
 import { type GameState } from "@/engine/gameLoop";
@@ -86,6 +89,16 @@ function state(overrides: Partial<GameState> = {}): GameState {
     lastDailyCompleted: [],
     bots: [],
     drawings: {},
+    lastSeizedItems: [],
+    sponsor: null,
+    wipedOut: false,
+    achievements: [],
+    lastAchievements: [],
+    streak: freshStreak(),
+    publishedStrategies: [],
+    tax: freshTaxState(),
+    wallet: 0,
+    career: freshCareer(),
     ...overrides,
   };
 }

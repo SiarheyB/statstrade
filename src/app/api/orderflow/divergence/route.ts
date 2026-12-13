@@ -4,6 +4,8 @@ import { orderflowAccessError } from "@/lib/orderflowAccess";
 import { computeDivergence } from "@/lib/orderflow";
 import { createRouteCache } from "@/lib/routeCache";
 
+import { closedWindow } from "../indicatorWindow";
+
 export const maxDuration = 30;
 
 // Периоды для Divergence Scanner: ключ → длительность в мс.
@@ -44,15 +46,15 @@ export async function GET(req: Request) {
 
   // Валидация period.
   const periodMs = PERIOD_MS[periodKey];
-  if (!periodMs) {
+  if (!Object.hasOwn(PERIOD_MS, periodKey)) {
     return badRequest(`Некорректный период: ${periodKey}. Допустимые: ${Object.keys(PERIOD_MS).join(", ")}`);
   }
 
   // Валидация minStrength.
   let minStrength = DEFAULT_MIN_STRENGTH;
   if (minStrengthParam) {
-    minStrength = parseInt(minStrengthParam, 10);
-    if (Number.isNaN(minStrength) || minStrength < 1 || minStrength > 5) {
+    minStrength = Number(minStrengthParam);
+    if (!Number.isInteger(minStrength) || minStrength < 1 || minStrength > 5) {
       return badRequest("minStrength должен быть числом от 1 до 5");
     }
   }
@@ -60,41 +62,39 @@ export async function GET(req: Request) {
   // Валидация lookbackBars.
   let lookbackBars = DEFAULT_LOOKBACK;
   if (lookbackParam) {
-    lookbackBars = parseInt(lookbackParam, 10);
-    if (Number.isNaN(lookbackBars) || lookbackBars < 10 || lookbackBars > 200) {
+    lookbackBars = Number(lookbackParam);
+    if (!Number.isInteger(lookbackBars) || lookbackBars < 10 || lookbackBars > 200) {
       return badRequest("lookbackBars должен быть числом от 10 до 200");
     }
   }
 
   // Проверка кэша.
-  const cacheKey = `${symbol}:${exchange}:${periodKey}:${minStrength}:${lookbackBars}`;
-  const cached = cache.get(cacheKey);
-  if (cached) return NextResponse.json(cached);
-
-  const toMs = Date.now();
-  const fromMs = toMs - periodMs;
-
+  const interval = url.searchParams.get("interval") ?? "1h";
+  const steps: Record<string, number> = { "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000, "12h": 43200000, "1d": 86400000, "1w": 604800000 };
+  if (!Object.hasOwn(steps, interval)) return badRequest("Некорректный таймфрейм");
+  const cacheKey = `${symbol}:${exchange}:${periodKey}:${minStrength}:${lookbackBars}:${interval}`;
   try {
-    const result = await computeDivergence(symbol, exchange, "1h", fromMs, toMs, {
-      minStrength,
-      lookbackBars,
-      minDivergenceBars: 5,
-      maxDivergenceBars: 30,
+    const data = await cache.fetch(cacheKey, async () => {
+      const step = steps[interval];
+      const { fromMs, toMs } = closedWindow(interval, step, Math.max(periodMs, step * lookbackBars));
+
+      const result = await computeDivergence(symbol, exchange, interval, fromMs, toMs, {
+        minStrength,
+        lookbackBars,
+        minDivergenceBars: 5,
+        maxDivergenceBars: 30,
+      });
+
+      return {
+        symbol,
+        exchange,
+        period: periodKey,
+        from: fromMs,
+        to: toMs,
+        divergence: result,
+      };
     });
-
-    const payload = {
-      symbol,
-      exchange,
-      period: periodKey,
-      from: fromMs,
-      to: toMs,
-      divergence: result,
-    };
-
-    // Кэшируем.
-    cache.set(cacheKey, payload);
-
-    return NextResponse.json(payload);
+    return NextResponse.json(data);
   } catch (e) {
     return serverError(`[divergence] ${(e as Error).message}`);
   }

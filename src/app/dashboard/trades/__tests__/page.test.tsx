@@ -394,3 +394,69 @@ describe("TradesPage — объединённая сетка", () => {
     expect(screen.getByText("trades.group.merge").closest("button")).toBeDisabled();
   });
 });
+
+it("serializes edits to one trade and retries the latest snapshot on failure", async () => {
+  const base = installFetch(() => [makeTrade()]);
+  const writes: Record<string, unknown>[] = [];
+  let release!: () => void;
+  global.fetch = async (input, init) => {
+    if (input !== "/api/annotations") return (await base(String(input))) as Response;
+    writes.push(JSON.parse(String(init?.body)));
+    if (writes.length === 1) await new Promise<void>((done) => { release = done; });
+    return new Response("{}", { status: writes.length === 2 ? 503 : 200 });
+  };
+  const {container} = render(<TradesPage />);
+  fireEvent.click((await screen.findByText("BTCUSDT")).closest("tr")!);
+  const fields = container.querySelectorAll('input[inputmode="decimal"]');
+  expect(fields).toHaveLength(3);
+  const note = screen.getByPlaceholderText("trades.commentPlaceholder");
+  for (const [field, value] of [[fields[0], "95,5"], [fields[1], "1"], [fields[2], "10"], [note, "  test note "]] as const) {
+    fireEvent.focus(field);
+    fireEvent.change(field, {target:{value}});
+    fireEvent.blur(field);
+  }
+  expect(writes).toHaveLength(1);
+  release();
+  expect(await screen.findByRole("alert")).toHaveTextContent("settings.saveError");
+  expect(writes[1]).toMatchObject({tradeKey:"t1",stopLoss:95.5,riskPct:1,riskAmount:10,note:"test note"});
+  fireEvent.click(screen.getByText("common.save"));
+  await waitFor(()=>expect(screen.queryByRole("alert")).toBeNull());
+  expect(writes[2]).toEqual(writes[1]);
+});
+
+it("recovers from a failed list and sends account, market and annotation filters", async () => {
+  const fn=installFetch(()=>[makeTrade()]);
+  const real=global.fetch;
+  let failed=false;
+  global.fetch=async (input,init)=>{
+    if(!failed && String(input).startsWith("/api/trades?")){
+      failed=true;
+      throw Error("offline");
+    }
+    return real(input,init);
+  };
+  render(<TradesPage/>);
+  fireEvent.click(await screen.findByText(/common.error/));
+  await screen.findByText("BTCUSDT");
+  await pickOption("trades.allAccounts","My Account");
+  await pickOption("dash.allMarketsEverything","dash.spot");
+  await pickOption("trades.allResults","trades.win");
+  for(const label of ["dash.allEntryPoints","dash.allEntryTypes","dash.allPatterns","dash.allMistakes"]){
+    await pickOption(label,"common.unset");
+  }
+  const params=lastTradesParams(fn);
+  expect(Object.fromEntries(params)).toMatchObject({accountId:"acc1",market:"spot",result:"win"});
+  for(const field of ["entryPoint","entryType","pattern","mistake"])expect(params.get(field)).not.toBe("all");
+},12000);
+
+it("opens a hover chart and closes it when leaving the popup",async()=>{
+  installFetch(()=>[makeTrade()]);
+  render(<TradesPage/>);
+  const symbol=await screen.findByText("BTCUSDT");
+  fireEvent.mouseEnter(symbol);
+  const popup=await screen.findByText("mocked-trade-chart");
+  fireEvent.mouseLeave(symbol);
+  fireEvent.mouseEnter(popup);
+  fireEvent.mouseLeave(popup);
+  expect(screen.queryByText("mocked-trade-chart")).toBeNull();
+});

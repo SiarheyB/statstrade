@@ -6,6 +6,7 @@ function entry(overrides: Partial<JournalEntry> = {}): JournalEntry {
   return {
     id: crypto.randomUUID(),
     positionId: "p1",
+    gameDay: 0,
     timestampClosed: Date.now(),
     pnl: 0,
     rMultiple: 0,

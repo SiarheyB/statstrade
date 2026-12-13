@@ -40,36 +40,33 @@ export async function GET(req: Request) {
 
   // Валидация period.
   const periodMs = PERIOD_MS[periodKey];
-  if (!periodMs) {
+  if (!Object.hasOwn(PERIOD_MS, periodKey)) {
     return badRequest(`Некорректный период: ${periodKey}. Допустимые: ${Object.keys(PERIOD_MS).join(", ")}`);
   }
 
   // Проверка кэша.
   const cacheKey = `${symbol}:${exchange}:${periodKey}`;
-  const cached = cache.get(cacheKey);
-  if (cached) return NextResponse.json(cached);
-
-  const toMs = Date.now();
-  const fromMs = toMs - periodMs;
-
   try {
-    const [imbalance, speedOfTape] = await Promise.all([
-      computeImbalance(symbol, exchange, fromMs, toMs),
-      computeSpeedOfTape(symbol, exchange, fromMs, toMs),
-    ]);
+    const data = await cache.fetch(cacheKey, async () => {
+      const toMs = Date.now();
+      const fromMs = toMs - periodMs;
 
-    const payload = {
-      symbol,
-      exchange,
-      period: periodKey,
-      from: fromMs,
-      to: toMs,
-      imbalance,
-      speedOfTape,
-    };
+      const [imbalance, speedOfTape] = await Promise.all([
+        computeImbalance(symbol, exchange, fromMs, toMs),
+        computeSpeedOfTape(symbol, exchange, fromMs, toMs),
+      ]);
 
-    cache.set(cacheKey, payload);
-    return NextResponse.json(payload);
+      return {
+        symbol,
+        exchange,
+        period: periodKey,
+        from: fromMs,
+        to: toMs,
+        imbalance,
+        speedOfTape,
+      };
+    });
+    return NextResponse.json(data);
   } catch (e) {
     return serverError(`[imbalance] ${(e as Error).message}`);
   }

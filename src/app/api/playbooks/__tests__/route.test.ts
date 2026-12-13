@@ -16,6 +16,7 @@ import * as featureConfig from "@/lib/featureConfig";
 // Augment shared prisma mock with models this route touches (routeMocks.ts is
 // not edited; the shared object reference lets us add vi.fns per-test file).
 mockPrisma.playbook = {
+  ...mockPrisma.playbook,
   findMany: vi.fn().mockResolvedValue([]),
   findUnique: vi.fn().mockResolvedValue(null),
   count: vi.fn().mockResolvedValue(0),
@@ -123,7 +124,7 @@ describe("PUT /api/playbooks", () => {
       body: JSON.stringify({ name: "Breakout", entryPoint: "Retest", rules: "wait for retest" }),
     }));
     expect(res.status).toBe(200);
-    const call = mockPrisma.playbook.upsert.mock.calls.at(-1)[0];
+    const call = mockPrisma.playbook.upsert.mock.calls.at(-1)![0];
     expect(call.where.userId_name_entryPoint).toEqual({ userId: "u1", name: "Breakout", entryPoint: "Retest" });
     expect(call.create).toMatchObject({ name: "Breakout", entryPoint: "Retest" });
   });

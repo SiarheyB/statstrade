@@ -620,9 +620,14 @@ export default function PriceChart({
     // Считается заново на каждую смену пары/таймфрейма — ряд при этом
     // сбрасывается выше.
     let haveBars = false;
+    let pending = false;
     let retry: ReturnType<typeof setTimeout> | null = null;
     const load = async () => {
+      if (pending) return;
+      pending = true;
+      if (retry) clearTimeout(retry);
       const res = await loadCandles(assetId, tf, 400);
+      pending = false;
       if (!alive) return;
       if (res.ok) haveBars = res.candles.length >= 2;
       setBars((prev) => barsAfterLoad(prev, res));
@@ -688,10 +693,14 @@ export default function PriceChart({
       const W = container.clientWidth;
       const H = container.clientHeight;
       if (W === 0 || H === 0) return;
-      canvas.width = W * dpr;
-      canvas.height = H * dpr;
-      canvas.style.width = `${W}px`;
-      canvas.style.height = `${H}px`;
+      // Запись width/height сбрасывает буфер и состояние контекста даже
+      // при том же размере. Для движения курсора достаточно clearRect.
+      const width = Math.round(W * dpr);
+      const height = Math.round(H * dpr);
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      if (canvas.style.width !== `${W}px`) canvas.style.width = `${W}px`;
+      if (canvas.style.height !== `${H}px`) canvas.style.height = `${H}px`;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

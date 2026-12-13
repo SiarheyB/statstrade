@@ -8,7 +8,7 @@ import {
   mockRecordAudit,
 } from "@/lib/__tests__/helpers/routeMocks";
 import { GET, PATCH } from "@/app/api/admin/features/route";
-import * as featureConfig from "@/lib/featureConfig";
+import { mockFeatureConfig as featureConfig } from "@/lib/__tests__/helpers/routeMocks";
 
 const base = "https://example.com/api/admin/features";
 

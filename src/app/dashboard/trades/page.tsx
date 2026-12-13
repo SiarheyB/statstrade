@@ -181,14 +181,25 @@ export default function TradesPage() {
      dateFromFilter, dateToFilter, timezone],
   );
 
+  const loadId = useRef(0);
+  const unsaved = useRef(new Map<string, Ann>());
+  const saving = useRef(new Set<string>());
+  const [failed, setFailed] = useState<string[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const load = useCallback(async () => {
+    const id = ++loadId.current;
+    const pending = new Set(unsaved.current.keys());
+    setLoadError(false);
     setLoading(true);
     // Список тикеров для фильтра требует прохода по всем сделкам, поэтому
     // просим его только один раз — пока он ещё не загружен.
     const withMeta: Record<string, string> = symbols.length === 0 ? { withMeta: "1" } : {};
-    const res = await fetch(`/api/trades?${queryParams(withMeta)}`);
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/trades?${queryParams(withMeta)}`);
+      if (!res.ok) throw Error();
       const d: TradesResponse = await res.json();
+      if (id !== loadId.current) return;
+      for (const key of unsaved.current.keys()) pending.add(key);
       setData(d);
       if (d.symbols) setSymbols(d.symbols);
       // Аннотации накапливаем по мере просмотра страниц: правки ниже пишутся в
@@ -196,6 +207,7 @@ export default function TradesPage() {
       setAnn((prev) => {
         const next = { ...prev };
         for (const tr of d.trades) {
+          if (pending.has(tr.id)) continue;
           next[tr.id] = {
             entryPoint: tr.entryPoint,
             entryType: tr.entryType,
@@ -215,8 +227,11 @@ export default function TradesPage() {
       // свежих данных, когда явного оверрайда нет. Сбрасывать его здесь
       // затирало бы только что загруженную ссылку, если load() перезапустится
       // (например, из-за фонового автосинка) сразу после аплоада.
+    } catch {
+      if (id === loadId.current) setLoadError(true);
+    } finally {
+      if (id === loadId.current) setLoading(false);
     }
-    setLoading(false);
     // symbols намеренно НЕ в зависимостях: иначе первая же загрузка (которая их
     // и проставляет) немедленно вызвала бы вторую.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -305,14 +320,35 @@ export default function TradesPage() {
   // свой же процент: сохранение суммы уезжало со старым (пустым) процентом.
   // Поэтому патч накладывается на АКТУАЛЬНОЕ состояние (annRef), а base нужен
   // лишь как начальное значение для строки, которую ещё не правили.
-  async function saveAnn(tradeKey: string, base: Ann, patch: Partial<Ann>) {
-    const next: Ann = { ...(annRef.current[tradeKey] ?? base), ...patch };
+  function saveAnn(tradeKey: string, base: Ann, patch: Partial<Ann>) {
+    const next = { ...(annRef.current[tradeKey] ?? base), ...patch };
+    annRef.current = { ...annRef.current, [tradeKey]: next };
     setAnn((prev) => ({ ...prev, [tradeKey]: next }));
-    await fetch("/api/annotations", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tradeKey, ...next }),
-    }).catch(() => {});
+    unsaved.current.set(tradeKey, next);
+    void flush(tradeKey);
+  }
+
+  // У каждой сделки своя очередь. Пока запрос идёт, объединяем правки в один снимок.
+  async function flush(tradeKey: string) {
+    if (saving.current.has(tradeKey)) return;
+    saving.current.add(tradeKey);
+    setFailed((keys) => keys.filter((key) => key !== tradeKey));
+    try {
+      while (unsaved.current.has(tradeKey)) {
+        const snapshot = unsaved.current.get(tradeKey);
+        const res = await fetch("/api/annotations", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tradeKey, ...snapshot }),
+        });
+        if (!res.ok) throw Error();
+        if (unsaved.current.get(tradeKey) === snapshot) unsaved.current.delete(tradeKey);
+      }
+    } catch {
+      setFailed((keys) => [...keys, tradeKey]);
+    } finally {
+      saving.current.delete(tradeKey);
+    }
   }
 
   const balanceOf = (accountId: string): number | null =>
@@ -679,7 +715,15 @@ export default function TradesPage() {
         </div>
       </div>
 
-      {loading ? (
+      {failed.length > 0 && (
+        <div role="alert" className="text-loss">
+          {t("settings.saveError")} · {failed.length}{" "}
+          <button className="underline" onClick={() => failed.forEach((key) => void flush(key))}>{t("common.save")}</button>
+        </div>
+      )}
+      {loadError ? (
+        <button className="text-loss underline" onClick={() => void load()}>{t("common.error")} · {t("trades.title")}</button>
+      ) : loading ? (
         <div className="text-sm text-faint">{t("common.loading")}</div>
       ) : total === 0 ? (
         <div className="card p-10 text-center text-muted">{t("trades.empty")}</div>

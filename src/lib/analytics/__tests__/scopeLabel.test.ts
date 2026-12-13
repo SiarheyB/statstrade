@@ -4,8 +4,8 @@ import type { AccountSummary, SerializedTrade } from "@/lib/types";
 
 describe("scopeLabel", () => {
   const mockAccounts: AccountSummary[] = [
-    { id: "acc1", label: "Main Account", exchange: "binance" },
-    { id: "acc2", label: "Test Account", exchange: "bybit" },
+    { id: "acc1", label: "Main Account", balance: 1000, exchange: "binance" },
+    { id: "acc2", label: "Test Account", balance: 1000, exchange: "bybit" },
   ];
 
   it("returns empty string when no trades", () => {

@@ -11,9 +11,9 @@ import {
 import type { Asset, Position } from "@/engine/entities/types";
 
 const assets: Asset[] = [
-  { id: "A", symbol: "A", name: "A", assetClass: "stock", sector: "tech", correlationGroup: "tech_stocks", baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
-  { id: "B", symbol: "B", name: "B", assetClass: "stock", sector: "energy", correlationGroup: "energy_stocks", baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
-  { id: "C", symbol: "C", name: "C", assetClass: "bond", correlationGroup: "bonds", baseVolatility: 0.05, baseDrift: 0.03, tickSize: 0.01, tradingHours: "session" },
+  { id: "A", symbol: "A", name: "A", assetClass: "stock", sector: "tech", correlationGroup: "tech_stocks", startPrice: 100, baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
+  { id: "B", symbol: "B", name: "B", assetClass: "stock", sector: "energy", correlationGroup: "energy_stocks", startPrice: 100, baseVolatility: 0.3, baseDrift: 0.05, tickSize: 0.01, tradingHours: "session" },
+  { id: "C", symbol: "C", name: "C", assetClass: "bond", correlationGroup: "bonds", startPrice: 100, baseVolatility: 0.05, baseDrift: 0.03, tickSize: 0.01, tradingHours: "session" },
 ];
 
 function pos(overrides: Partial<Position> = {}): Position {

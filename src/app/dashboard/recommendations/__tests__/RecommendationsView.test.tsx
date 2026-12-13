@@ -411,7 +411,7 @@ describe("ЛП2Б card", () => {
 
   it("warns when today's bar has already taken the price back", async () => {
     // Сегодняшний бар (позже candlesTo) закрылся ниже уровня 100 — возврат пошёл.
-    const withReturn = [...CANDLES.slice(0, -1), { t: D(13), o: 100.6, h: 101, l: 94, c: 95 }];
+    const withReturn = [...CANDLES.slice(0, -1), { t: D(13), o: 100.6, h: 101, l: 94, c: 95, v: 1 }];
     vi.stubGlobal("fetch", mock2b(withReturn));
     render(<RecommendationsPage />);
     await screen.findByText(/ЛП2Б · шорт/);

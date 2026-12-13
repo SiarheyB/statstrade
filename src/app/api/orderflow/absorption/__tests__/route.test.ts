@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   getAuthUser: vi.fn<() => Promise<unknown>>(),
 }));
 
+vi.mock("@/lib/featureConfig", () => ({ getFeatureConfig: async () => ({ enabled: true }) }));
+
 vi.mock("@/lib/orderflow", () => ({
   computeAbsorption: mocks.computeAbsorption,
 }));
@@ -94,7 +96,7 @@ describe('GET /api/orderflow/absorption', () => {
     mocks.getAuthUser.mockResolvedValue({ id: '1' });
     mocks.computeAbsorption.mockResolvedValue(null);
 
-    const res = await GET(makeReq('http://localhost/api/orderflow/absorption?symbol=BTCUSDT'));
+    const res = await GET(makeReq('http://localhost/api/orderflow/absorption?symbol=XRPUSDT'));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.absorption).toBeNull();
@@ -145,5 +147,18 @@ describe('GET /api/orderflow/absorption', () => {
         lookback: 15,
       }),
     );
+  });
+  it("shares one calculation across simultaneous requests", async () => {
+    mocks.getAuthUser.mockResolvedValue({ id: "1" });
+    mocks.computeAbsorption.mockResolvedValue(null);
+    const responses = await Promise.all(Array.from({ length: 10 }, () =>
+      GET(makeReq("http://localhost/api/orderflow/absorption?symbol=DOGEUSDT"))));
+    expect(responses.every(r => r.status === 200)).toBe(true);
+    expect(mocks.computeAbsorption).toHaveBeenCalledTimes(1);
+  });
+  it("rejects malformed input before computing", async () => {
+    mocks.getAuthUser.mockResolvedValue({ id: "1" });
+    const res = await GET(makeReq("http://localhost/?symbol=BTCUSDT&lookback=-1"));
+    expect(res.status).toBe(400);
   });
 });

@@ -13,7 +13,8 @@
 // передаёт вовсе, поэтому до получения лицензии раздел выглядит как
 // ГРАМОТА: список условий с отметками и печать. Отметки не украшение — это
 // единственный экран, где видно, чего именно не хватает.
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { useBankData } from "./useBankData";
 import { BadgeCheck, Landmark, Lock, ScrollText, TrendingUp } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { fmtUsd } from "@/lib/format";
@@ -71,24 +72,13 @@ export default function MyBankPanel() {
   const applyWorldCash = useGameStore((s) => s.applyWorldCash);
   const refreshListings = useGameStore((s) => s.refreshListings);
 
-  const [data, setData] = useState<Payload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { data, loading, load } = useBankData<Payload>("/api/game/userbank");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [ticker, setTicker] = useState("");
   const [motto, setMotto] = useState("");
   const [qty, setQty] = useState<Record<string, string>>({});
-
-  const load = useCallback(async () => {
-    const res = await fetch("/api/game/userbank");
-    if (res.ok) setData((await res.json()) as Payload);
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   async function post(body: Record<string, unknown>, onOk: (json: Record<string, number | string>) => void) {
     setBusy(true);
@@ -109,13 +99,20 @@ export default function MyBankPanel() {
       // Бумаги нового банка должны появиться в терминале сразу, а не после
       // перезахода: слот в справочнике безымянный, пока не прочитан листинг.
       await refreshListings();
+    } catch {
+      setMessage(t("game.bank.failed"));
     } finally {
       setBusy(false);
     }
   }
 
   if (loading) return <div className="card p-4 text-xs text-faint">{t("game.world.loading")}</div>;
-  if (!data) return <div className="card p-4 text-sm text-loss">{t("game.bank.failed")}</div>;
+  if (!data) return (
+    <div role="alert" className="card p-4 text-sm text-loss">
+      {t("game.bank.failed")}
+      <button type="button" className="ml-3 text-accent" onClick={load}>{t("game.world.refresh")}</button>
+    </div>
+  );
 
   const { charter, requirements: req } = data;
 

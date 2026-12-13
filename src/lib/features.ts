@@ -244,4 +244,7 @@ export const FEATURE_DEFAULTS = {
 
 export type FeatureConfigValue<K extends FeatureKey> = {
   enabled: boolean;
-} & Omit<(typeof FEATURE_DEFAULTS)[K], (typeof FEATURE_META_KEYS)[number]>;
+} & {
+  [P in Exclude<keyof (typeof FEATURE_DEFAULTS)[K], (typeof FEATURE_META_KEYS)[number]>]:
+    (typeof FEATURE_DEFAULTS)[K][P] extends number ? number : (typeof FEATURE_DEFAULTS)[K][P];
+};

@@ -33,7 +33,7 @@ const NOTIFICATION_NO_URL = {
   readAt: null,
 };
 
-function mockFetch(notifications: typeof NOTIFICATION_WITH_URL[]) {
+function mockFetch(notifications: (typeof NOTIFICATION_WITH_URL | typeof NOTIFICATION_NO_URL)[]) {
   const markReadCalls: unknown[] = [];
   const fn = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
     if (url === "/api/announcements") {

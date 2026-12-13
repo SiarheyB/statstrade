@@ -10,7 +10,6 @@ vi.mock("@/lib/auth", () => ({
   clearSessionCookie: vi.fn().mockResolvedValue(undefined),
 }));
 
-const base = "https://example.com/api/auth/logout";
 
 describe("POST /api/auth/logout", () => {
   beforeEach(() => {
@@ -20,7 +19,7 @@ describe("POST /api/auth/logout", () => {
 
   it("returns 200 and clears session cookie", async () => {
     asUser();
-    const res = await POST(new Request(base, { method: "POST" }));
+    const res = await POST();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toEqual({ ok: true });
@@ -28,7 +27,7 @@ describe("POST /api/auth/logout", () => {
 
   it("returns 200 even when guest", async () => {
     asGuest();
-    const res = await POST(new Request(base, { method: "POST" }));
+    const res = await POST();
     expect(res.status).toBe(200);
   });
 });

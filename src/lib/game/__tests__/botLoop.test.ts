@@ -10,9 +10,9 @@ describe("цикл жизни ботов", () => {
   it("выключается только явным GAME_BOTS_LIVE=false", () => {
     // Строгое сравнение, а не «любое непустое значение»: опечатка в
     // переменной не должна тихо отключать мир.
-    expect(botLoopDisabled({ GAME_BOTS_LIVE: "false" } as NodeJS.ProcessEnv)).toBe(true);
-    expect(botLoopDisabled({ GAME_BOTS_LIVE: "true" } as NodeJS.ProcessEnv)).toBe(false);
-    expect(botLoopDisabled({ GAME_BOTS_LIVE: "0" } as NodeJS.ProcessEnv)).toBe(false);
+    expect(botLoopDisabled({ NODE_ENV: "test", GAME_BOTS_LIVE: "false" })).toBe(true);
+    expect(botLoopDisabled({ NODE_ENV: "test", GAME_BOTS_LIVE: "true" })).toBe(false);
+    expect(botLoopDisabled({ NODE_ENV: "test", GAME_BOTS_LIVE: "0" })).toBe(false);
   });
 
   it("первый такт не совпадает со стартом процесса", () => {

@@ -1,20 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GET, DELETE } from '../route';
 
-// Mock the auth and log service
-vi.mock('@/lib/admin', () => ({
+const { requireAdmin, LogService } = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  LogService: { fetchPage: vi.fn(), deleteMany: vi.fn() },
 }));
-
-vi.mock('@/lib/log.service', () => ({
-  LogService: {
-    fetchPage: vi.fn(),
-    deleteMany: vi.fn(),
-  },
-}));
-
-import { requireAdmin } from '@/lib/admin';
-import { LogService } from '@/lib/log.service';
+vi.mock('@/lib/admin', () => ({ requireAdmin }));
+vi.mock('@/lib/log.service', () => ({ LogService }));
 
 const mockAdminSession = {
   userId: 'admin1',
