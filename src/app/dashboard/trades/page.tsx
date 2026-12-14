@@ -26,7 +26,7 @@ import { zonedParts, zonedDateToUtcMs } from "@/lib/timezone";
 import { useSync } from "@/components/SyncProvider";
 import TradeMergeDialog from "@/components/TradeMergeDialog";
 import { buildDisplayRows, isMergeable } from "@/lib/trades/display";
-import { findGroupCandidates } from "@/lib/trades/grouping";
+import { findGroupCandidates, validateSelection } from "@/lib/trades/grouping";
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -201,6 +201,13 @@ export default function TradesPage() {
       if (id !== loadId.current) return;
       for (const key of unsaved.current.keys()) pending.add(key);
       setData(d);
+      setMergeOpen(false);
+      setMergeError(null);
+      // После смены страницы или фильтров скрытые позиции не должны
+      // участвовать в объединении вместе с новым выбором.
+      setSelected((prev) => prev.size === 0 ? prev : new Set(
+        d.trades.filter((tr) => prev.has(tr.id) && isMergeable(tr)).map((tr) => tr.id),
+      ));
       if (d.symbols) setSymbols(d.symbols);
       // Аннотации накапливаем по мере просмотра страниц: правки ниже пишутся в
       // это же состояние, поэтому затирать его целиком нельзя.
@@ -411,7 +418,7 @@ export default function TradesPage() {
   // lib/trades/display.ts).
   const displayRows = buildDisplayRows(pageRows);
 
-  // Подсказка «похоже на одну сделку»: позиции одного инструмента и стороны,
+  // Подсказка «похоже на одну сделку»: позиции одного счёта, рынка, инструмента и стороны,
   // прожившие один период непрерывно открытой позиции (см. clusterByFlat).
   // Только подсказка — объединяет по-прежнему человек, автоматически ничего
   // не склеивается. Ищем среди строк ТЕКУЩЕЙ страницы: сетка исполняется
@@ -419,20 +426,14 @@ export default function TradesPage() {
   const candidates = findGroupCandidates(
     pageRows.filter(isMergeable).map((tr) => ({
       id: tr.id,
+      accountId: tr.accountId,
+      market: tr.market,
+      exchange: tr.exchange,
       symbol: tr.symbol,
       side: tr.side,
       lots: tr.lots ?? 0,
-      qty: tr.qty,
       entryTime: new Date(tr.entryTime),
       exitTime: new Date(tr.exitTime),
-      entryPrice: tr.entryPrice,
-      exitPrice: tr.exitPrice,
-      stopLoss: tr.stopLoss,
-      takeProfit: null,
-      commission: tr.commission ?? tr.fees,
-      swap: tr.swap ?? 0,
-      grossProfit: tr.grossPnl,
-      netPnl: tr.netPnl,
     })),
   );
   // id сделки → все id её предполагаемой сетки (клик выбирает набор целиком).
@@ -444,14 +445,16 @@ export default function TradesPage() {
 
   // Выбор позиций для объединения. Ключ — id сделки ("accountId:externalId").
   const selectedTrades = pageRows.filter((tr) => selected.has(tr.id));
-  // Объединять можно только однородный набор: один инструмент и одна сторона.
-  const sameSideSelection =
-    selectedTrades.length < 2 ||
-    selectedTrades.every(
-      (tr) => tr.side === selectedTrades[0].side && tr.symbol === selectedTrades[0].symbol,
-    );
+  const selection = validateSelection(selectedTrades);
+  const reason = !selection.ok && selection.reason !== "tooFew" ? selection.reason : mergeError;
+  const mergeMessage =
+    reason === "mixedAccounts" || reason === "mixedMarkets" ||
+    reason === "mixedSymbols" || reason === "mixedSides"
+      ? t(`trades.group.${reason}`)
+      : reason;
 
   function toggleSelected(id: string) {
+    setMergeError(null);
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -463,16 +466,18 @@ export default function TradesPage() {
   // Объединить выбранное. Список перезагружаем целиком: меняются и агрегаты
   // группы, и R всех сделок счёта (recomputeRRForAccount на сервере).
   async function mergeSelected() {
+    if (!selection.ok) return;
     setMerging(true);
     try {
       const res = await fetch("/api/trades/groups", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tradeIds: [...selected] }),
+        body: JSON.stringify({ tradeIds: selectedTrades.map((tr) => tr.id) }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         setMergeError(body.error ?? "error");
+        setMergeOpen(false);
         return;
       }
       setSelected(new Set());
@@ -868,6 +873,7 @@ export default function TradesPage() {
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
+                                setMergeError(null);
                                 setSelected(new Set(candidateOf.get(tr.id)));
                               }}
                               title={t("trades.group.candidate")}
@@ -1112,17 +1118,15 @@ export default function TradesPage() {
         </div>
       )}
 
-      {/* Панель выбора: появляется, как только отмечены две позиции. Кнопка
-          неактивна для разных сторон — у long+short нет осмысленной средней
-          цены входа (см. validateSelection). */}
+      {/* Панель выбора показывает причину, если объединение невозможно. */}
       {selected.size > 0 && (
         <div className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-xl border border-border bg-surface px-4 py-2.5 shadow-xl">
           <div className="flex items-center gap-3 text-sm">
             <span className="text-muted">{t("trades.group.selected", { n: selected.size })}</span>
             <button
-              onClick={() => setMergeOpen(true)}
-              disabled={selected.size < 2 || !sameSideSelection}
-              title={!sameSideSelection ? t("trades.group.mixedSides") : undefined}
+              onClick={() => { setMergeError(null); setMergeOpen(true); }}
+              disabled={!selection.ok}
+              title={mergeMessage ?? undefined}
               className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-50"
             >
               <Layers size={14} />
@@ -1135,19 +1139,13 @@ export default function TradesPage() {
               {t("trades.group.clear")}
             </button>
           </div>
-          {mergeError && (
-            <div className="mt-1.5 text-xs text-loss">
-              {mergeError === "mixedSides"
-                ? t("trades.group.mixedSides")
-                : mergeError === "mixedAccounts"
-                  ? t("trades.group.mixedAccounts")
-                  : mergeError}
-            </div>
+          {mergeMessage && (
+            <div role="status" className="mt-1.5 text-xs text-loss">{mergeMessage}</div>
           )}
         </div>
       )}
 
-      {mergeOpen && (
+      {mergeOpen && selection.ok && (
         <TradeMergeDialog
           trades={selectedTrades}
           busy={merging}

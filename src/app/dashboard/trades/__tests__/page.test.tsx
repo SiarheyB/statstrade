@@ -380,6 +380,64 @@ describe("TradesPage — объединённая сетка", () => {
     expect(screen.getByText("trades.group.merge").closest("button")).not.toBeDisabled();
   });
 
+  it("не предлагает объединить синхронные шорты USDCAD у разных брокеров", async () => {
+    const first = makeTrade({
+      id: "acc1:a", symbol: "USDCAD", side: "short", market: "forex", exchange: "mt5",
+      lots: 0.07, entryTime: "2026-12-14T12:27:00Z", exitTime: "2026-12-14T17:53:00Z",
+      entryPrice: 1.43851, exitPrice: 1.44154,
+    });
+    const fetch = installFetch(() => [
+      first,
+      { ...first, id: "acc2:b", accountId: "acc2", entryPrice: 1.43844, exitPrice: 1.44156 },
+    ]);
+    render(<TradesPage />);
+    await screen.findAllByText("USDCAD");
+    expect(screen.queryAllByTitle("trades.group.candidate")).toHaveLength(0);
+    for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+    const merge = screen.getByRole("button", { name: "trades.group.merge" });
+    expect(merge).toBeDisabled();
+    expect(merge).toHaveAttribute("title", "trades.group.mixedAccounts");
+    expect(screen.getByText("trades.group.mixedAccounts")).toBeVisible();
+    fireEvent.click(merge);
+    expect(screen.queryByText("trades.group.title")).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => url === "/api/trades/groups")).toBe(false);
+  });
+
+  it("подсказка выбирает только позиции своего счёта", async () => {
+    const first = makeTrade({ id: "acc1:a", symbol: "USDCAD", market: "forex", lots: 0.07 });
+    const fetch = installFetch(() => [
+      first, { ...first, id: "acc2:b", accountId: "acc2" }, { ...first, id: "acc1:c" },
+    ]);
+    render(<TradesPage />);
+    await screen.findAllByText("USDCAD");
+    const hints = screen.getAllByTitle("trades.group.candidate");
+    expect(hints).toHaveLength(2);
+    fireEvent.click(hints[0]);
+    const boxes = screen.getAllByRole("checkbox");
+    expect(boxes[0]).toBeChecked();
+    expect(boxes[1]).not.toBeChecked();
+    expect(boxes[2]).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "trades.group.merge" }));
+    fireEvent.click(screen.getByText("trades.group.confirm"));
+    await waitFor(() => expect(screen.queryByText("trades.group.title")).toBeNull());
+    expect(fetch).toHaveBeenCalledWith("/api/trades/groups", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ tradeIds: ["acc1:a", "acc1:c"] }),
+    }));
+  });
+
+  it("снимает выделение со скрытого фильтром счёта", async () => {
+    const first = makeTrade({ id: "acc1:a", symbol: "USDCAD", market: "forex", lots: 0.07 });
+    installFetch((params) => params.get("accountId") === "acc1"
+      ? [first]
+      : [first, { ...first, id: "acc2:b", accountId: "acc2" }]);
+    render(<TradesPage />);
+    await screen.findAllByText("USDCAD");
+    fireEvent.click(screen.getAllByRole("checkbox")[1]);
+    await pickOption("trades.allAccounts", "My Account");
+    await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(1));
+    expect(screen.queryByText(/trades.group.selected/)).toBeNull();
+  });
+
   it("лонг с шортом объединить нельзя", async () => {
     installFetch(() => [
       makeTrade({ id: "acc1:a", symbol: "GBPJPY", market: "forex", lots: 0.01, side: "long" }),

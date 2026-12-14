@@ -3,11 +3,7 @@ import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, serverError } from "@/lib/api";
 import { recomputeRRForAccount } from "@/lib/analytics/rr";
 import { normalizeSymbol } from "@/lib/mt/symbols";
-import {
-  aggregateGroup,
-  validateSelection,
-  type GroupMember,
-} from "@/lib/trades/grouping";
+import { aggregateGroup, validateSelection } from "@/lib/trades/grouping";
 
 // Объединение нескольких импортированных позиций в одну сделку и обратная
 // операция. См. lib/trades/grouping.ts — там и логика свёртки, и объяснение,
@@ -54,25 +50,22 @@ export async function POST(req: Request) {
     if (rows.length !== ids.length) {
       return NextResponse.json({ error: "notFound" }, { status: 404 });
     }
-    // Сетка живёт на одном счёте: средняя цена входа по позициям с разных
-    // счетов бессмысленна, да и 1R у счетов разный.
-    const accountId = rows[0].accountId;
-    if (rows.some((r) => r.accountId !== accountId)) {
-      return NextResponse.json({ error: "mixedAccounts" }, { status: 400 });
+    // В списке сделок поле exchange у импортированных строк берётся из source.
+    const check = validateSelection(
+      rows.map(({ accountId, market, source, symbol, side }) => ({
+        accountId, market, exchange: source, symbol, side,
+      })),
+    );
+    if (!check.ok) {
+      return NextResponse.json({ error: check.reason }, { status: 400 });
     }
     // Уже объединённое повторно не группируем — сначала надо разгруппировать.
     if (rows.some((r) => r.groupId || r.isGroup)) {
       return NextResponse.json({ error: "alreadyGrouped" }, { status: 409 });
     }
 
-    const check = validateSelection(
-      rows.map((r) => ({ ...(r as unknown as GroupMember), symbol: r.symbol })),
-    );
-    if (!check.ok) {
-      return NextResponse.json({ error: check.reason }, { status: 400 });
-    }
-
-    const agg = aggregateGroup(rows as unknown as GroupMember[]);
+    const accountId = rows[0].accountId;
+    const agg = aggregateGroup(rows);
     const account = owned.get(accountId)!;
     const info = normalizeSymbol(rows[0].symbol, account.accountCurrency ?? "USD");
     const pips =

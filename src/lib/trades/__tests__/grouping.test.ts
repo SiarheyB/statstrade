@@ -10,6 +10,8 @@ import {
 
 const at = (s: string) => new Date(`2026-09-25T${s}Z`);
 
+type Position = GroupMember & { symbol: string; accountId: string; market: string; exchange: string };
+
 function pos(
   id: string,
   entry: string,
@@ -17,10 +19,13 @@ function pos(
   entryPrice: number,
   exitPrice: number,
   netPnl: number,
-  over: Partial<GroupMember & { symbol: string }> = {},
-): GroupMember & { symbol: string } {
+  over: Partial<Position> = {},
+): Position {
   return {
     id,
+    accountId: "acc1",
+    market: "forex",
+    exchange: "mt5",
     symbol: "GBPJPY",
     side: "long",
     lots: 0.01,
@@ -101,6 +106,17 @@ describe("clusterByFlat", () => {
 });
 
 describe("findGroupCandidates", () => {
+  it.each([
+    [{ accountId: "acc2" }, "mixedAccounts"],
+    [{ market: "cfd" }, "mixedMarkets"],
+    [{ exchange: "mt4" }, "mixedMarkets"],
+  ] as const)("исключает %o из подсказок и ручного объединения", (difference, reason) => {
+    const other = { ...grid[1], ...difference };
+    expect(findGroupCandidates([grid[0], other])).toEqual([]);
+    expect(validateSelection([grid[0], other])).toEqual({ ok: false, reason });
+    expect(findGroupCandidates([grid[0], other, grid[2]])).toEqual([[grid[0], grid[2]]]);
+  });
+
   it("предлагает только кластеры от двух позиций", () => {
     const single = pos("solo", "16:00:00", "16:30:00", 210, 210.5, 5);
     const found = findGroupCandidates([...grid, single]);

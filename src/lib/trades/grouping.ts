@@ -62,7 +62,9 @@ function weighted(values: number[], weights: number[]): number {
   return w > EPS ? sum / w : 0;
 }
 
-// Разбить позиции ОДНОГО инструмента и ОДНОЙ стороны на кластеры «период
+type TimedPosition = Pick<GroupMember, "entryTime" | "exitTime" | "lots">;
+
+// Разбить позиции одного счёта, рынка, инструмента и стороны на кластеры «период
 // непрерывно открытой позиции»: суммарный открытый объём растёт с каждым
 // входом и падает с каждым выходом, а момент, когда он обнуляется, закрывает
 // кластер.
@@ -76,8 +78,8 @@ function weighted(values: number[], weights: number[]): number {
 // Это тот же критерий, по которому lib/analytics/positions.ts режет крипту
 // (позиция вернулась к нулю — сделка закрыта); разница лишь в том, что здесь
 // ничего не склеивается автоматически, а только предлагается пользователю.
-export function clusterByFlat(members: GroupMember[]): GroupMember[][] {
-  type Ev = { ms: number; delta: number; open: GroupMember | null };
+export function clusterByFlat<T extends TimedPosition>(members: T[]): T[][] {
+  type Ev = { ms: number; delta: number; open: T | null };
   const events: Ev[] = [];
   for (const m of members) {
     events.push({ ms: m.entryTime.getTime(), delta: m.lots, open: m });
@@ -89,8 +91,8 @@ export function clusterByFlat(members: GroupMember[]): GroupMember[][] {
   // сделки слиплись бы в одну.
   events.sort((a, b) => a.ms - b.ms || a.delta - b.delta);
 
-  const clusters: GroupMember[][] = [];
-  let current: GroupMember[] = [];
+  const clusters: T[][] = [];
+  let current: T[] = [];
   let open = 0;
   for (const ev of events) {
     open += ev.delta;
@@ -106,26 +108,30 @@ export function clusterByFlat(members: GroupMember[]): GroupMember[][] {
   return clusters;
 }
 
-// Кандидаты на объединение: кластеры из двух и более позиций. Разбивка идёт по
-// (символ, сторона) — long и short на одном инструменте в одну группу не
-// сводятся никогда: у такой пары нет осмысленной средней цены входа, а у
-// брокера пользователя встречный хедж и не открывается.
-export function findGroupCandidates(
-  members: (GroupMember & { symbol: string })[],
-): (GroupMember & { symbol: string })[][] {
-  const buckets = new Map<string, (GroupMember & { symbol: string })[]>();
+// «Рынок» в журнале — название счёта. У разных брокеров могут совпадать
+// и тип рынка (forex), и источник (mt5), поэтому accountId обязателен.
+// Подсказки и проверка ручного выбора используют одни и те же поля.
+const groupFields = [
+  ["accountId", "mixedAccounts"],
+  ["market", "mixedMarkets"],
+  ["exchange", "mixedMarkets"],
+  ["symbol", "mixedSymbols"],
+  ["side", "mixedSides"],
+] as const;
+type GroupIdentity = Record<(typeof groupFields)[number][0], string>;
+
+export function findGroupCandidates<T extends TimedPosition & GroupIdentity>(members: T[]): T[][] {
+  const buckets = new Map<string, T[]>();
   for (const m of members) {
-    const key = `${m.symbol}|${m.side}`;
+    const key = JSON.stringify(groupFields.map(([field]) => m[field]));
     const arr = buckets.get(key);
     if (arr) arr.push(m);
     else buckets.set(key, [m]);
   }
-  const out: (GroupMember & { symbol: string })[][] = [];
+  const out: T[][] = [];
   for (const arr of buckets.values()) {
     for (const cluster of clusterByFlat(arr)) {
-      if (cluster.length > 1) {
-        out.push(cluster as (GroupMember & { symbol: string })[]);
-      }
+      if (cluster.length > 1) out.push(cluster);
     }
   }
   out.sort((a, b) => a[0].entryTime.getTime() - b[0].entryTime.getTime());
@@ -214,17 +220,12 @@ export function spreadLevel(spread: number | null): SpreadLevel {
   return spread <= STOP_SPREAD_MINOR ? "minor" : "warn";
 }
 
-// Можно ли объединить выбранное. Единственный жёсткий запрет — разные стороны:
-// у long+short нет осмысленной средней цены входа.
 export function validateSelection(
-  members: (GroupMember & { symbol: string })[],
-): { ok: boolean; reason?: "tooFew" | "mixedSides" | "mixedSymbols" } {
+  members: GroupIdentity[],
+): { ok: true } | { ok: false; reason: "tooFew" | (typeof groupFields)[number][1] } {
   if (members.length < 2) return { ok: false, reason: "tooFew" };
-  if (members.some((m) => m.symbol !== members[0].symbol)) {
-    return { ok: false, reason: "mixedSymbols" };
-  }
-  if (members.some((m) => m.side !== members[0].side)) {
-    return { ok: false, reason: "mixedSides" };
+  for (const [field, reason] of groupFields) {
+    if (members.some((m) => m[field] !== members[0][field])) return { ok: false, reason };
   }
   return { ok: true };
 }
