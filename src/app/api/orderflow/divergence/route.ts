@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { getAuthUser, unauthorized, badRequest, serverError } from "@/lib/api";
+import { getAuthUser, unauthorized, forbidden, badRequest, serverError } from "@/lib/api";
+import { getFeatureConfig } from "@/lib/featureConfig";
+import { indicatorSettings } from "@/lib/orderflowSettings";
 import { orderflowAccessError } from "@/lib/orderflowAccess";
 import { computeDivergence } from "@/lib/orderflow";
 import { createRouteCache } from "@/lib/routeCache";
@@ -19,8 +21,6 @@ const PERIOD_MS: Record<string, number> = {
   "30d": 2_592_000_000,
 };
 const DEFAULT_PERIOD = "24h";
-const DEFAULT_MIN_STRENGTH = 2;
-const DEFAULT_LOOKBACK = 50;
 
 // Кэш ответа (TTL 12с, как в основном /api/orderflow).
 const TTL_MS = 12000;
@@ -31,6 +31,11 @@ export async function GET(req: Request) {
   if (!user) return unauthorized();
   const denied = await orderflowAccessError();
   if (denied) return denied;
+  const { enabled, ...config } = await getFeatureConfig("divergenceScanner");
+  if (!enabled) return forbidden("Дивергенции отключены администратором.");
+  const schema = indicatorSettings.divergenceScanner;
+  const settings = schema.safeParse(config).data ?? schema.parse({});
+  const { minDivergenceBars, maxDivergenceBars } = settings;
 
   const url = new URL(req.url);
   const symbol = (url.searchParams.get("symbol") ?? "BTCUSDT").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -51,7 +56,7 @@ export async function GET(req: Request) {
   }
 
   // Валидация minStrength.
-  let minStrength = DEFAULT_MIN_STRENGTH;
+  let minStrength = settings.minStrength;
   if (minStrengthParam) {
     minStrength = Number(minStrengthParam);
     if (!Number.isInteger(minStrength) || minStrength < 1 || minStrength > 5) {
@@ -60,7 +65,7 @@ export async function GET(req: Request) {
   }
 
   // Валидация lookbackBars.
-  let lookbackBars = DEFAULT_LOOKBACK;
+  let lookbackBars = settings.lookbackBars;
   if (lookbackParam) {
     lookbackBars = Number(lookbackParam);
     if (!Number.isInteger(lookbackBars) || lookbackBars < 10 || lookbackBars > 200) {
@@ -72,7 +77,7 @@ export async function GET(req: Request) {
   const interval = url.searchParams.get("interval") ?? "1h";
   const steps: Record<string, number> = { "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000, "12h": 43200000, "1d": 86400000, "1w": 604800000 };
   if (!Object.hasOwn(steps, interval)) return badRequest("Некорректный таймфрейм");
-  const cacheKey = `${symbol}:${exchange}:${periodKey}:${minStrength}:${lookbackBars}:${interval}`;
+  const cacheKey = [symbol, exchange, periodKey, minStrength, lookbackBars, interval, minDivergenceBars, maxDivergenceBars].join(":");
   try {
     const data = await cache.fetch(cacheKey, async () => {
       const step = steps[interval];
@@ -81,8 +86,8 @@ export async function GET(req: Request) {
       const result = await computeDivergence(symbol, exchange, interval, fromMs, toMs, {
         minStrength,
         lookbackBars,
-        minDivergenceBars: 5,
-        maxDivergenceBars: 30,
+        minDivergenceBars,
+        maxDivergenceBars,
       });
 
       return {

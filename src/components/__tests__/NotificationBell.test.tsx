@@ -116,9 +116,31 @@ describe("NotificationBell", () => {
     await user.click(screen.getByRole("button", { name: "notifications.title" }));
     await user.click(screen.getByRole("button", { name: "notifications.markAllRead" }));
 
-    await waitFor(() => expect(markReadCalls).toHaveLength(2));
-    expect(markReadCalls).toContainEqual({ id: NOTIFICATION_WITH_URL.id });
-    expect(markReadCalls).toContainEqual({ id: NOTIFICATION_NO_URL.id });
+    expect(markReadCalls).toEqual([{ ids: expect.arrayContaining([NOTIFICATION_WITH_URL.id, NOTIFICATION_NO_URL.id]) }]);
     await waitFor(() => expect(screen.getByText("notifications.empty")).toBeInTheDocument());
+  });
+
+  it("при сбое одной группы возвращает только её непрочитанные строки", async () => {
+    const { fn, markReadCalls } = mockFetch([NOTIFICATION_WITH_URL, NOTIFICATION_NO_URL]);
+    const announcements = [
+      { ...NOTIFICATION_NO_URL, id: "a1", title: "Объявление 1" },
+      { ...NOTIFICATION_NO_URL, id: "a2", title: "Объявление 2" },
+    ];
+    const original = fn.getMockImplementation()!;
+    fn.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === "/api/announcements") return Promise.resolve({ ok: true, json: async () => ({ announcements }) });
+      if (url === "/api/announcements/read") return Promise.resolve({ ok: false, status: 500 });
+      return original(url, init);
+    });
+    await act(async () => { render(<NotificationBell />); });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "notifications.title" }));
+    await user.click(screen.getByRole("button", { name: "notifications.markAllRead" }));
+    expect(fn).toHaveBeenCalledWith("/api/announcements/read", expect.objectContaining({
+      body: JSON.stringify({ ids: ["a1", "a2"] }),
+    }));
+    expect(markReadCalls).toHaveLength(1);
+    expect(await screen.findByText("Объявление 1")).toBeInTheDocument();
+    expect(screen.queryByText(NOTIFICATION_WITH_URL.title)).toBeNull();
   });
 });

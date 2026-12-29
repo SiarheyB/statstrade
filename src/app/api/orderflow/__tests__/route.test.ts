@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { asUser, asGuest, mockGetAuthUser } from "@/lib/__tests__/helpers/routeMocks";
+import { asUser, asGuest, mockGetAuthUser, mockFeatureConfig } from "@/lib/__tests__/helpers/routeMocks";
 import { GET } from "@/app/api/orderflow/route";
 
 vi.mock("@/lib/orderflow", () => ({
@@ -54,6 +54,18 @@ describe("GET /api/orderflow", () => {
     asGuest();
     const res = await GET(new Request(`${base}?symbol=BTCUSDT&range=1h`));
     expect(res.status).toBe(401);
+  });
+
+  it("returns fresh indicator flags for the same cached chart", async () => {
+    asUser();
+    const read = async () => (await GET(new Request(`${base}?symbol=ETHUSDT&range=15m`))).json();
+    expect((await read()).indicators).toMatchObject({ orderflowTape: true });
+    mockFeatureConfig.getFeatureConfig.mockImplementation(async key => ({ enabled: key !== "orderflowTape" }));
+    try {
+      expect((await read()).indicators).toMatchObject({ orderflowTape: false, orderflowDepth: true });
+    } finally {
+      mockFeatureConfig.getFeatureConfig.mockResolvedValue({ enabled: true });
+    }
   });
 
   it("returns 400 for unknown timeframe", async () => {

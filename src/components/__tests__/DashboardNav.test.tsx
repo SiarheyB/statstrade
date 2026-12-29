@@ -34,7 +34,6 @@ describe("DashboardNav", () => {
 
   it("renders the brand, user email and core nav links", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });
       if (url.includes("/support/unread")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: 0 }) });
       if (url.includes("/errors/unread")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: 0 }) });
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
@@ -51,8 +50,7 @@ describe("DashboardNav", () => {
   });
 
   it("hides the admin link for non-admins", async () => {
-    const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });
+    const fetchMock = vi.fn().mockImplementation(() => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -64,7 +62,6 @@ describe("DashboardNav", () => {
 
   it("shows the admin link for admins", async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });
       if (url.includes("/support/unread")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: 0 }) });
       if (url.includes("/errors/unread")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: 0 }) });
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
@@ -77,26 +74,32 @@ describe("DashboardNav", () => {
   });
 
   it("hides features when disabled", async () => {
-    const featureFetch = vi.fn((url: string) => {
-      if (url.includes("/features")) {
-        return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: false } }) });
-      }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-    });
+    const featureFetch = vi.fn<(url: string) => Promise<unknown>>(async () => ({ ok: true, json: async () => ({}) }));
     vi.stubGlobal("fetch", featureFetch);
     await act(async () => {
-      render(<DashboardNav email="user@example.com" />);
+      render(<DashboardNav email="user@example.com" disabledFeatures={["playbooks"]} />);
     });
-    await new Promise(resolve => setTimeout(resolve, 0)); // Flush promises
-    expect(featureFetch).toHaveBeenCalledWith("/api/features?key=playbooks");
+    expect(featureFetch.mock.calls.some(([url]) => String(url).includes("/api/features"))).toBe(false);
     expect(screen.queryByText("nav.playbooks")).toBeNull();
+  });
+
+  it("keeps a single navigation and one subscription per source when opening the mobile menu", async () => {
+    const fetchMock = vi.fn<(url: string) => Promise<unknown>>(async () => ({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => { render(<DashboardNav email="user@example.com" />); });
+    await userEvent.click(screen.getByLabelText("menu"));
+    expect(screen.getAllByText("nav.logout")).toHaveLength(1);
+    await userEvent.click(screen.getByLabelText("close menu"));
+    await userEvent.click(screen.getByLabelText("menu"));
+    for (const endpoint of ["/api/announcements", "/api/notifications", "/api/support/unread"]) {
+      expect(fetchMock.mock.calls.filter(([url]) => url === endpoint)).toHaveLength(1);
+    }
   });
 
   it("shows unread count for admins", async () => {
     const adminFetch = vi.fn().mockImplementation((url: string) => {
       if (url.includes("/support/unread")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: 5 }) });
       if (url.includes("/errors/unread")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ count: 3 }) });
-      if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     vi.stubGlobal("fetch", adminFetch);
@@ -114,20 +117,20 @@ describe("DashboardNav", () => {
     expect(true).toBe(true);
   });
 
-  it("calls logout on logout button click", async () => {
-    const fetchMockWithLogout = vi.fn().mockImplementation((url: string) => {
-      if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });
-      if (url.includes("/auth/logout")) return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
-    });
-    vi.stubGlobal("fetch", fetchMockWithLogout);
-    const user = userEvent.setup();
-    await act(async () => {
-      render(<DashboardNav email="user@example.com" />);
-    });
-    const logoutButton = screen.getByText("nav.logout");
-    await user.click(logoutButton);
-    expect(fetchMockWithLogout).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+  it("выход отправляет форму с полной выгрузкой клиентского роутера", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) })));
+    await act(async () => { render(<DashboardNav email="user@example.com" />); });
+    const form = screen.getByText("nav.logout").closest("form");
+    expect(form).toHaveAttribute("method", "post");
+    expect(form).toHaveAttribute("action", "/api/auth/logout");
+  });
+
+  it.each([true, false])("флаг публичного доступа к Forex учитывает роль администратора %s", async (isAdmin) => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({}) })));
+    await act(async () => { render(<DashboardNav email="a@example.com" isAdmin={isAdmin} disabledFeatures={["forexPublicAccess"]} />); });
+    await userEvent.click(screen.getByText("nav.service"));
+    expect(!!screen.queryByText("nav.forex")).toBe(isAdmin);
+    expect(screen.queryByText("nav.game")).toBeNull();
   });
 
   it("renders for news route", async () => {
@@ -135,8 +138,7 @@ describe("DashboardNav", () => {
       usePathname: () => "/dashboard/news",
       useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
     }));
-    const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });
+    const fetchMock = vi.fn().mockImplementation(() => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -151,8 +153,7 @@ describe("DashboardNav", () => {
       usePathname: () => "/dashboard/orderflow",
       useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
     }));
-    const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });
+    const fetchMock = vi.fn().mockImplementation(() => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -162,13 +163,30 @@ describe("DashboardNav", () => {
     expect(screen.getByText("nav.service")).toBeInTheDocument();
   });
 
+  it.each([[true, false], [false, false], [true, true]])("only lists the unified order map (enabled=%s, demo=%s)", async (enabled, demo) => {
+    const fetchMock = vi.fn<(url: string) => Promise<unknown>>(async () => ({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => { render(<DashboardNav email="user@example.com" demo={demo} disabledFeatures={enabled ? [] : ["orderflow"]} />); });
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("/api/features"))).toHaveLength(0);
+    const service = screen.queryByText("nav.service");
+    if (service) await userEvent.click(service);
+    expect(screen.queryByText("nav.anomalies")).toBeNull();
+    expect(screen.queryByText("nav.depth")).toBeNull();
+    expect(document.querySelector('a[href^="/dashboard/orderflow/"]')).toBeNull();
+    const map = screen.queryByText("nav.orderflow");
+    if (enabled && !demo) {
+      expect(map?.closest("a")).toHaveAttribute("href", "/dashboard/orderflow");
+    } else {
+      expect(map).toBeNull();
+    }
+  });
+
   it("renders for settings route", async () => {
     vi.doMock("next/navigation", () => ({
       usePathname: () => "/dashboard/settings",
       useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
     }));
-    const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url.includes("/features")) return Promise.resolve({ ok: true, json: () => Promise.resolve({ value: { enabled: true } }) });
+    const fetchMock = vi.fn().mockImplementation(() => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     });
     vi.stubGlobal("fetch", fetchMock);

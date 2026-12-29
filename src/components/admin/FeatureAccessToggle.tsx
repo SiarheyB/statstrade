@@ -1,16 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 // Переключатель ОДНОЙ фичи из /admin/features, встроенный прямо в её
 // собственную админ-страницу — тот же приём, что AccessToggles в
-// AdminForexConfig.tsx (forex) и AdminGameConfig.tsx (game): хранилище общее
+// AdminForexConfig.tsx (forex): хранилище общее
 // (FeatureConfig), просто управлять им удобнее рядом с остальными
 // настройками раздела, а не искать среди несвязанных фич в общем списке.
 // Соответствующий ключ должен быть добавлен в HIDDEN_HERE в AdminFeatures.tsx,
 // чтобы не дублироваться в общем списке.
 
 type Feature = { key: string; label: string; description: string; value: { enabled: boolean } };
+
+// На странице контента два переключателя. Делим только текущую загрузку,
+// при новом открытии страницы всегда берём свежие настройки.
+let pending: Promise<Feature[]> | undefined;
+function fetchFeatures(): Promise<Feature[]> {
+  return pending ??= fetch("/api/admin/features")
+    .then(async (res) => res.ok ? (await res.json()).features ?? [] : [])
+    .finally(() => { pending = undefined; });
+}
 
 export default function FeatureAccessToggle({
   featureKey,
@@ -24,17 +33,15 @@ export default function FeatureAccessToggle({
   const [feature, setFeature] = useState<Feature | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/admin/features");
-    if (res.ok) {
-      const all: Feature[] = (await res.json()).features ?? [];
-      setFeature(all.find((f) => f.key === featureKey) ?? null);
-    }
-  }, [featureKey]);
-
   useEffect(() => {
-    load();
-  }, [load]);
+    let active = true;
+    fetchFeatures().then((rows) => {
+      if (active) setFeature(rows.find((f) => f.key === featureKey) ?? null);
+    }).catch(() => {
+      if (active) setFeature(null);
+    });
+    return () => { active = false; };
+  }, [featureKey]);
 
   async function toggle(enabled: boolean) {
     setBusy(true);
@@ -44,7 +51,10 @@ export default function FeatureAccessToggle({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key: featureKey, enabled }),
       });
-      if (res.ok) await load();
+      if (res.ok) {
+        const rows: Feature[] = (await res.json()).features ?? [];
+        setFeature(rows.find((f) => f.key === featureKey) ?? null);
+      }
     } finally {
       setBusy(false);
     }

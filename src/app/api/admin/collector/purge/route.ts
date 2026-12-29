@@ -40,16 +40,17 @@ export async function POST(req: Request) {
       );
       droppedPartitions += r[0]?.n ?? 0;
     }
-    const [snap, trade, foot, big, rollup, bucket] = await Promise.all([
+    const [snap, trade, foot, big, rollup, bucket, depth] = await Promise.all([
       prisma.$executeRaw`DELETE FROM "ObSnapshot" WHERE "t" < ${before}`,
       prisma.$executeRaw`DELETE FROM "ObTrade" WHERE "t" < ${before}`,
       prisma.$executeRaw`DELETE FROM "ObFootprint" WHERE "t" < ${before}`,
       prisma.$executeRaw`DELETE FROM "ObBigTrade" WHERE "t" < ${before}`,
       prisma.$executeRaw`DELETE FROM "ObSnapshotRollup" WHERE "bucket" < ${before}`,
       prisma.$executeRaw`DELETE FROM "ObRollupBucket" WHERE "bucket" < ${before}`,
+      prisma.$executeRaw`DELETE FROM "ObDepthMinute" WHERE "bucket" < ${before}`,
     ]);
-    const deleted = { snap, trade, foot, big, rollup, bucket, droppedPartitions };
-    const total = snap + trade + foot + big + rollup + bucket;
+    const deleted = { snap, trade, foot, big, rollup, bucket, depth, droppedPartitions };
+    const total = snap + trade + foot + big + rollup + bucket + depth;
     await recordAudit(session, "collector.purge", {
       targetType: "orderflow-history",
       detail: `before=${before.toISOString()} deleted=${total} partitions=${droppedPartitions}`,
@@ -67,7 +68,9 @@ export async function GET() {
   if (!session) return notFound();
   try {
     const rows = await prisma.$queryRaw<{ oldest: Date | null; newest: Date | null }[]>`
-      SELECT min("bucket") AS oldest, max("bucket") AS newest FROM "ObSnapshotRollup"
+      SELECT LEAST(min("bucket"), (SELECT min("bucket") FROM "ObDepthMinute")) AS oldest,
+             GREATEST(max("bucket"), (SELECT max("bucket") FROM "ObDepthMinute")) AS newest
+        FROM "ObSnapshotRollup"
     `;
     return NextResponse.json({ oldest: rows[0]?.oldest ?? null, newest: rows[0]?.newest ?? null });
   } catch (err) {

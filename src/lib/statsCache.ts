@@ -17,6 +17,7 @@ const MAX_TRADES_TO_CACHE = 8000;
 
 type Entry = { at: number; value: unknown };
 const store = new Map<string, Entry>();
+const loading = new Map<string, Promise<unknown>>();
 const versions = new Map<string, number>();
 
 export function statsVersion(userId: string): number {
@@ -40,6 +41,14 @@ export function getCached<T>(key: string): T | undefined {
 }
 
 export function setCached(key: string, value: unknown): void {
+  // Keep insertion order chronological and release expired payloads even
+  // when their old filter/version keys will never be looked up again.
+  const now = Date.now();
+  store.delete(key);
+  for (const [k, entry] of store) {
+    if (now - entry.at < TTL_MS) break;
+    store.delete(k);
+  }
   // Skip caching very large payloads (huge accounts) — they dominate memory and
   // are re-derived cheaply enough on the rare hit.
   const trades = (value as { trades?: unknown[] } | null)?.trades;
@@ -49,5 +58,24 @@ export function setCached(key: string, value: unknown): void {
     const oldest = store.keys().next().value;
     if (oldest !== undefined) store.delete(oldest);
   }
-  store.set(key, { at: Date.now(), value });
+  store.set(key, { at: now, value });
+}
+
+// The key already includes user, filters and version. A write during a slow
+// load creates a new key, so subsequent readers never join the old request.
+export async function getOrLoadStats<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const hit = getCached<T>(key);
+  if (hit !== undefined) return hit;
+  const pending = loading.get(key);
+  if (pending) return pending as Promise<T>;
+
+  const request = load();
+  loading.set(key, request);
+  try {
+    const value = await request;
+    setCached(key, value);
+    return value;
+  } finally {
+    loading.delete(key);
+  }
 }

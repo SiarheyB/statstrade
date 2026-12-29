@@ -96,6 +96,18 @@ beforeEach(() => {
 });
 
 describe("AccountsPage", () => {
+  it("после синхронизации загружает счётчики один раз на открытие и на новое событие", async () => {
+    syncState.completedAt = 1;
+    const { rerender } = render(<AccountsPage />);
+    const count = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/accounts?counts=1").length;
+    await waitFor(() => expect(screen.queryByText("common.loading")).toBeNull());
+    expect(count()).toBe(1);
+    syncState.completedAt = 2;
+    rerender(<AccountsPage />);
+    await waitFor(() => expect(screen.queryByText("common.loading")).toBeNull());
+    expect(count()).toBe(2);
+  });
+
   it("демо заблокировано, когда на счёте есть реальные сделки", async () => {
     // fillCount 5 при demoFillCount 0 — это живой счёт: подмешивать в него
     // синтетику нельзя (с этого и начался баг).

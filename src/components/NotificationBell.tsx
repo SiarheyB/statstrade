@@ -1,5 +1,7 @@
 "use client";
 
+import { READ_BATCH_SIZE } from "@/lib/notificationReads";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BellDot, Megaphone, TrendingUp, CalendarClock, Check } from "lucide-react";
@@ -146,55 +148,44 @@ export default function NotificationBell({ collapsed: _collapsed }: { collapsed?
     }
   }, []);
 
-  // Initial fetch + polling
-  useEffect(() => {
-    fetchAnnouncements();
-    const iv = setInterval(fetchAnnouncements, POLL_MS);
-    return () => clearInterval(iv);
-  }, [fetchAnnouncements]);
+  useEffect(() => startVisiblePolling(fetchAnnouncements, POLL_MS), [fetchAnnouncements]);
 
-  // Отметка о прочтении у двух источников своя: у объявлений отдельная таблица
-  // на пару «объявление + пользователь», у личных уведомлений — поле в самой
-  // строке. Наружу это одна операция.
-  const markRead = useCallback(async (item: Item) => {
-    const now = new Date().toISOString();
-    if (item.source === "announcement") {
-      setAnnouncements((prev) => prev.map((a) => (a.id === item.id ? { ...a, readAt: now } : a)));
-    } else {
-      setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, readAt: now } : n)));
-    }
+  // Передаём только показанные id. Уведомления, пришедшие после загрузки
+  // списка, остаются непрочитанными. Откат при ошибке тоже ограничен группой.
+  const markBatch = useCallback(async (source: Item["source"], ids: string[]) => {
+    const isAnnouncement = source === "announcement";
+    const selected = new Set(ids);
+    const setReadAt = (readAt: string | null) => {
+      const update = <T extends Announcement | UserNotification>(item: T) =>
+        selected.has(item.id) ? { ...item, readAt } : item;
+      if (isAnnouncement) setAnnouncements((prev) => prev.map(update));
+      else setNotifications((prev) => prev.map(update));
+    };
 
+    setReadAt(new Date().toISOString());
     try {
-      const res =
-        item.source === "announcement"
-          ? await fetch("/api/announcements/read", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ announcementId: item.id }),
-            })
-          : await fetch("/api/notifications", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ id: item.id }),
-            });
-      if (!res.ok) throw new Error(String(res.status));
+      const body = ids.length > 1 ? { ids } : isAnnouncement ? { announcementId: ids[0] } : { id: ids[0] };
+      const res = await fetch(isAnnouncement ? "/api/announcements/read" : "/api/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) setReadAt(null);
     } catch {
-      // Не сохранилось — возвращаем как было, иначе счётчик врал бы до
-      // перезагрузки страницы.
-      if (item.source === "announcement") {
-        setAnnouncements((prev) => prev.map((a) => (a.id === item.id ? { ...a, readAt: null } : a)));
-      } else {
-        setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, readAt: null } : n)));
-      }
+      setReadAt(null);
     }
   }, []);
 
-  // «Прочитать всё» — та же операция markRead по каждой непрочитанной строке.
-  // Отдельного bulk-эндпоинта нет: непрочитанных обычно единицы, а не сотни,
-  // и заводить второй API-путь ради этого не стоило.
-  const markAllRead = useCallback(() => {
-    for (const item of unreadItems) markRead(item);
-  }, [unreadItems, markRead]);
+  const markRead = useCallback((item: Item) => markBatch(item.source, [item.id]), [markBatch]);
+
+  const markAllRead = async () => {
+    for (const source of ["notification", "announcement"] as const) {
+      const ids = unreadItems.filter((item) => item.source === source).map((item) => item.id);
+      for (let i = 0; i < ids.length; i += READ_BATCH_SIZE) {
+        await markBatch(source, ids.slice(i, i + READ_BATCH_SIZE));
+      }
+    }
+  };
 
   const handleClick = useCallback(
     (item: Item) => {
@@ -247,8 +238,8 @@ export default function NotificationBell({ collapsed: _collapsed }: { collapsed?
 
       {open && (
         <div
-          className="fixed z-[100] w-96 bg-surface border border-border rounded-xl shadow-xl overflow-hidden"
-          style={{ top: pos.top, left: pos.left }}
+          className="fixed z-[100] w-96 max-w-[calc(100vw-1rem)] bg-surface border border-border rounded-xl shadow-xl overflow-hidden"
+          style={{ top: pos.top, left: `clamp(0.5rem, ${pos.left}px, calc(100vw - 24.5rem))` }}
         >
           <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border">
             <h3 className="text-sm font-semibold">{t("notifications.title")}</h3>

@@ -2,8 +2,7 @@
 
 // /admin/forex был одной длинной страницей: статус трёх источников
 // (Finnhub WS, Twelve Data, Dukascopy) и настройки (доступ, список пар,
-// очистка истории) шли подряд. Разделены по вкладкам, как /admin/game
-// (AdminGameTabs.tsx).
+// очистка истории) шли подряд. Разделены по вкладкам.
 import { useState } from "react";
 import { Activity, SlidersHorizontal } from "lucide-react";
 import AdminForex from "@/components/AdminForex";

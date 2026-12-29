@@ -208,9 +208,9 @@ describe("computeDelta", () => {
 
   it("builds buy/sell/delta/cvd arrays and clamps cols", async () => {
     mocks.queryRaw.mockResolvedValueOnce([
-      { col: 0, buy: 10, sell: 4 },
-      { col: 3, buy: 5, sell: 9 },
-      { col: 99, buy: 1, sell: 1 }, // вне диапазона -> clamp к cols-1
+      { col: 0, buy: 10, sell: 4, trades: 42 },
+      { col: 3, buy: 5, sell: 9, trades: 13 },
+      { col: 99, buy: 1, sell: 1, trades: 7 }, // вне диапазона -> clamp к cols-1
     ]);
     const d = await computeDelta("BTCUSDT", "binance", 0, 1000, 4);
     expect(d).not.toBeNull();
@@ -218,6 +218,9 @@ describe("computeDelta", () => {
     expect(d!.sell).toEqual([4, 0, 0, 10]);
     expect(d!.delta).toEqual([6, 0, 0, -4]);
     expect(d!.cvd).toEqual([6, 6, 6, 2]);
+    expect(d!.trades).toEqual([42, 0, 0, 20]);
+    expect(deltaTableOf(0)).toContain('SUM("trades")');
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
     expect(d!.times).toHaveLength(4);
   });
 });
@@ -310,7 +313,7 @@ describe("computeOrderflow", () => {
         { col: 1, price: 105, vol: 30 },
       ])
       .mockResolvedValueOnce([
-        { col: 0, n: 1, ex: 1 },
+        { col: 0, n: 1, ex: 1, mid: 102.5 },
         { col: 1, n: 1, ex: 1 },
       ])
       .mockResolvedValueOnce([
@@ -325,6 +328,8 @@ describe("computeOrderflow", () => {
     expect(hm!.maxVal).toBe(50);
     expect(hm!.price).toBe(100);
     expect(hm!.profileMax).toBe(12);
+    expect(hm!.midpoints?.[0]).toBe(102.5);
+    expect(hm!.midpoints?.at(-1)).toBeNull();
     expect(hm!.times).toHaveLength(240);
   });
 

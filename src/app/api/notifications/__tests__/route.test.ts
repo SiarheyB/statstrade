@@ -50,6 +50,20 @@ describe("/api/notifications", () => {
     expect(args.where).toEqual({ userId: "u1", readAt: null });
   });
 
+  it("отмечает только показанные уведомления пользователя одним запросом", async () => {
+    asUser({ userId: "u1" });
+    expect((await POST(post({ ids: ["n1", "n2", "n1"] }))).status).toBe(200);
+    expect(mockPrisma.userNotification.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.userNotification.updateMany.mock.calls[0][0].where)
+      .toEqual({ userId: "u1", id: { in: ["n1", "n2"] }, readAt: null });
+  });
+
+  it("не расширяет некорректный список до всех уведомлений", async () => {
+    asUser();
+    expect((await POST(post({ ids: ["n1", 3], all: true }))).status).toBe(400);
+    expect(mockPrisma.userNotification.updateMany).not.toHaveBeenCalled();
+  });
+
   it("пустое тело ничего не меняет, а не помечает всё подряд", async () => {
     asUser({ userId: "u1" });
     const res = await POST(post({}));

@@ -3,8 +3,7 @@
 // /admin/collector был одной длинной страницей: статус коллектора (свежесть
 // фидов, скорость наполнения, live-превью стакана) и настройки (пороги
 // «только крупные лимитки», ручная очистка) шли подряд — чтобы попасть в
-// настройки, приходилось прокручивать статус целиком. Разделены по вкладкам,
-// как /admin/game (AdminGameTabs.tsx).
+// настройки, приходилось прокручивать статус целиком. Разделены по вкладкам.
 import { useState } from "react";
 import { Activity, SlidersHorizontal, ShieldCheck } from "lucide-react";
 import AdminCollector from "@/components/AdminCollector";

@@ -4,11 +4,12 @@ import { getAdminSession, notFound, recordAudit } from "@/lib/admin";
 import { badRequest, serverError } from "@/lib/api";
 import { getAllFeatureConfigs, setFeatureConfig } from "@/lib/featureConfig";
 import { FEATURE_DEFAULTS, type FeatureKey } from "@/lib/features";
+import { validOrderflowSettings } from "@/lib/orderflowSettings";
 
 export const dynamic = "force-dynamic";
 
 function isFeatureKey(v: string): v is FeatureKey {
-  return v in FEATURE_DEFAULTS;
+  return Object.hasOwn(FEATURE_DEFAULTS, v);
 }
 
 export async function GET() {
@@ -26,15 +27,7 @@ const schema = z
   .object({
     key: z.string().min(1).max(60),
     enabled: z.boolean().optional(),
-    // Числа — обычные настройки баланса. Вложенный объект строк — сценарии
-    // ИИ для ботов (aiScenarios): единственное текстовое поле среди
-    // конфигов фич, отсюда и расширение схемы сверх «просто чисел».
-    config: z
-      .record(
-        z.string(),
-        z.union([z.number(), z.record(z.string(), z.string().max(2000))]),
-      )
-      .optional(),
+    config: z.record(z.string(), z.number()).optional(),
   })
   .refine((v) => v.enabled !== undefined || v.config !== undefined, {
     message: "Нужно указать enabled или config",
@@ -54,6 +47,9 @@ export async function PATCH(req: Request) {
   if (!parsed.success) return badRequest("Проверьте данные");
   const { key, enabled, config } = parsed.data;
   if (!isFeatureKey(key)) return badRequest("Неизвестная фича");
+  if (config && !validOrderflowSettings(key, config)) {
+    return badRequest("Проверьте диапазоны значений индикатора и порядок минимума и максимума.");
+  }
 
   try {
     await setFeatureConfig(key, { enabled, config });

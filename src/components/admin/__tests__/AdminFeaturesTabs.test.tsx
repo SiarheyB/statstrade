@@ -21,6 +21,11 @@ describe("AdminFeaturesTabs", () => {
     fireEvent.click(screen.getByText("Bid/Ask Imbalance"));
     expect(screen.getByTestId("feature-config-group")).toHaveTextContent("imbalanceIndicator");
 
+    fireEvent.click(screen.getByText("Z-score и глубина"));
+    expect(screen.getByTestId("feature-config-group")).toHaveTextContent("orderflowDepth");
+    fireEvent.click(screen.getByText("Лента сделок"));
+    expect(screen.getByTestId("feature-config-group")).toHaveTextContent("orderflowTape");
+
     fireEvent.click(screen.getByText("Exit Efficiency"));
     expect(screen.getByTestId("feature-config-group")).toHaveTextContent("exitEfficiency");
 

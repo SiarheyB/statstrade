@@ -11,6 +11,10 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
+vi.mock("@/lib/featureConfig", () => ({
+  disabledFeatures: vi.fn(async () => ["orderflow"]),
+}));
+
 vi.mock("@/lib/auth", () => ({
   getSession: vi.fn(),
 }));
@@ -20,9 +24,9 @@ vi.mock("@/lib/admin", () => ({
 }));
 
 vi.mock("@/components/DashboardNav", () => ({
-  default: ({ email, isAdmin }: { email: string; isAdmin: boolean }) => (
+  default: ({ email, isAdmin, disabledFeatures }: { email: string; isAdmin: boolean; disabledFeatures: string[] }) => (
     <div data-testid="dashboard-nav">
-      {email}-{String(isAdmin)}
+      {email}-{String(isAdmin)}-{disabledFeatures?.join(",")}
     </div>
   ),
 }));
@@ -60,7 +64,7 @@ describe("DashboardLayout", () => {
     const ui = await DashboardLayout({ children: <div data-testid="child">content</div> });
     render(ui as React.ReactElement);
 
-    expect(screen.getByTestId("dashboard-nav")).toHaveTextContent("user@example.com-true");
+    expect(screen.getByTestId("dashboard-nav")).toHaveTextContent("user@example.com-true-orderflow");
     expect(screen.getByTestId("child")).toBeInTheDocument();
   });
 });

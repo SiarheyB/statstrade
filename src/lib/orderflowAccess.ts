@@ -3,7 +3,7 @@ import { getFeatureConfig } from "@/lib/featureConfig";
 import { forbidden } from "@/lib/api";
 
 // Общая проверка доступа к разделу «Карта ордеров» — используется всеми
-// /api/orderflow/* роутами. Единственный переключатель из /admin/features:
+// /api/orderflow/* роутами. Поверх него действуют переключатели индикаторов.
 // orderflow — общий выключатель, блокирует ВСЕХ, включая админа (тот же
 // приём, что у forexAccess.ts).
 //
@@ -16,3 +16,22 @@ export async function orderflowAccessError(): Promise<NextResponse | null> {
   }
   return null;
 }
+
+// Одна загрузка таблицы FeatureConfig на весь набор благодаря кэшу featureRows.
+export async function orderflowIndicators() {
+  const [profile, divergence, imbalance, depth, tape] = await Promise.all([
+    getFeatureConfig("volumeProfile"),
+    getFeatureConfig("divergenceScanner"),
+    getFeatureConfig("imbalanceIndicator"),
+    getFeatureConfig("orderflowDepth"),
+    getFeatureConfig("orderflowTape"),
+  ]);
+  return {
+    volumeProfile: profile.enabled,
+    divergenceScanner: divergence.enabled,
+    imbalanceIndicator: imbalance.enabled,
+    orderflowDepth: depth.enabled,
+    orderflowTape: tape.enabled,
+  };
+}
+export type OrderflowIndicators = Awaited<ReturnType<typeof orderflowIndicators>>;

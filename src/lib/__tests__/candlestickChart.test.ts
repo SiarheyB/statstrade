@@ -8,6 +8,7 @@ import {
   gridLineCount,
   drawAxisPriceTag,
   fmtTimeHM,
+  fmtCrosshairLabel,
   fmtDateDM,
   dayKey,
   drawPriceGrid,
@@ -116,6 +117,11 @@ describe("pure helpers", () => {
 
   it("niceTimeStep falls back to the largest step for huge spans", () => {
     expect(niceTimeStep(Number.MAX_SAFE_INTEGER, 1)).toBe(30 * 86400000);
+  });
+
+  it.each(["auto", "UTC", "UTC+3", "UTC-5"] as const)("uses the same time for grid and crosshair in %s", (zone) => {
+    const t = Date.UTC(2026, 11, 29, 22, 10);
+    expect(fmtCrosshairLabel(t, zone, "ru")).toContain(fmtTimeHM(t, zone));
   });
 
   it("fmtTimeHM and fmtDateDM format zero-padded time/date", () => {
@@ -417,6 +423,17 @@ describe("canvas drawing functions", () => {
     expect(ctx.fillRect).toHaveBeenCalled();
     expect(ctx.strokeRect).toHaveBeenCalled();
     expect(ctx.fillText).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a longer hover explanation on a narrow chart when neither side has room", () => {
+    const layout = computePlotLayout(360, 240, 24, 28);
+    vi.mocked(ctx.measureText).mockReturnValue({ width: 215 } as TextMetrics);
+    drawTooltipBox(ctx, Array(7).fill("Выше среднего за 30 свечей"), 160, 98, layout);
+    const [x, y, w, h] = vi.mocked(ctx.fillRect).mock.calls[0];
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(y).toBeGreaterThanOrEqual(0);
+    expect(x + w).toBeLessThanOrEqual(layout.W);
+    expect(y + h).toBeLessThanOrEqual(layout.H);
   });
 
   it("drawDeltaCvdChart shows empty text when delta is empty", () => {

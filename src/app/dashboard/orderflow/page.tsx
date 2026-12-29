@@ -6,7 +6,7 @@ import {
   Layers,
   RefreshCw,
   HelpCircle,
-  Filter,
+  ChevronDown, Minus, Plus, RotateCcw, SlidersHorizontal,
   ShieldAlert,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
@@ -28,7 +28,7 @@ import ImbalanceHeatmap from "@/components/ImbalanceHeatmap";
 import type {
   DivergenceSignal,
   Imbalance,
-  SpeedOfTape,
+  DeltaSeries, ObHeatmap,
   AbsorptionSignal,
 } from "@/lib/orderflow";
 import type {
@@ -51,14 +51,12 @@ import {
   fmtCrosshairLabel,
   drawChartWatermarks,
   drawTooltipBox,
-  drawDeltaCvdChart,
   drawHistoryStartBoundary,
   fmtPriceLabel as fmtP,
   fmtValLabel as fmtVal,
   fmtTimeHM as fmtTime,
   PADL,
   PADB,
-  PRICE_AXIS_W,
 } from "@/lib/candlestickChart";
 import { useChartInteractions } from "@/lib/useChartInteractions";
 import { useFullscreen } from "@/lib/useFullscreen";
@@ -66,21 +64,23 @@ import { useWakeLock } from "@/lib/useWakeLock";
 import { readChartPrefs, writeChartPrefs, prefString } from "@/lib/chartPrefs";
 import { appendOlderHistory } from "@/lib/chartHistory";
 
-type ObHeatmap = {
-  priceMin: number;
-  priceMax: number;
-  bins: number;
-  cols: number;
-  grid: number[][];
-  maxVal: number;
-  price: number;
-  times: number[];
-  profileBid: number[];
-  profileAsk: number[];
-  profileMax: number;
-};
+import { MIN_SAMPLES, mergeDepth, type DepthFrame } from "@/lib/depth";
+import { useMarketFeed } from "./useMarketFeed";
+import { useMapDetail } from "./useMapDetail";
+import { formatThreshold, mapCopy } from "./mapCopy";
+import ZoneSummary, { type ZoneReadout } from "./ZoneSummary";
+import { availableIndicators, columnBounds, mapPrefs, marketSupport, mapZones, needsDepth, type MapPrefs } from "./mapModel";
+import type { OrderflowIndicators } from "@/lib/orderflowAccess";
+import { makeStudy, paintProfile, paintStudy, paintZones, prepareMapCanvas, profileWidth } from "./renderMap";
+import { MapControls, MapTabs } from "./MapControls";
+import styles from "./map.module.css";
+
+const EMPTY_DRAWINGS: DrawingRow[] = [];
+const panels = ["volumeProfile", "imbalanceTitle", "divergenceTitle", "absorptionTitle", "bigTrades"] as const;
+type Detail = typeof panels[number];
+const periodByRange: Record<string, string> = { "5m":"1h", "15m":"1h", "1h":"1h", "4h":"4h", "12h":"12h", "1d":"24h", "1w":"7d" };
+
 type Candle = { t: number; o: number; h: number; l: number; c: number };
-type DeltaSeries = { times: number[]; buy: number[]; sell: number[]; delta: number[]; cvd: number[] };
 type FootprintLevel = { price: number; buy: number; sell: number };
 type Footprint = { interval: number; maxVol: number; candles: { t: number; levels: FootprintLevel[] }[] };
 type BigTrade = { t: number; price: number; qty: number; side: string; exchange: string };
@@ -102,6 +102,8 @@ type Resp = {
 // при скролле влево карта лимиток с кластерами просто обрывалась.
 type HistorySegment = { from: number; to: number; heatmap: ObHeatmap | null; footprint: Footprint | null };
 
+const EMPTY_DIVERGENCES: DivergenceSignal[] = [];
+const EMPTY_ABSORPTIONS: AbsorptionSignal[] = [];
 const RANGES = ["5m", "15m", "1h", "4h", "12h", "1d", "1w"] as const;
 /** Ключ настроек панели графика в localStorage (см. lib/chartPrefs.ts). */
 const PREFS_KEY = "orderflow.settings";
@@ -126,8 +128,13 @@ function baseAsset(symbol: string): string {
   return symbol.replace(/(USDT|USDC|BUSD|USD|FDUSD)$/i, "") || symbol;
 }
 
+// Tick labels can be rounded, but the live quote and the cursor need cents.
+function marketPrice(price: number) {
+  return price >= 1000 ? price.toFixed(2) : fmtP(price);
+}
+
 const WALL_LEVELS = 8;
-function buildOffscreen(hm: ObHeatmap, minT: number, gamma: number): HTMLCanvasElement {
+function buildOffscreen(hm: ObHeatmap, minT: number, gamma: number, theme: "light" | "dark"): HTMLCanvasElement {
   const cv = document.createElement("canvas");
   cv.width = hm.cols;
   cv.height = hm.bins;
@@ -145,11 +152,17 @@ function buildOffscreen(hm: ObHeatmap, minT: number, gamma: number): HTMLCanvasE
       }
       let t = Math.pow(lin, gamma);
       t = Math.round(t * WALL_LEVELS) / WALL_LEVELS;
-      const g = 170 + Math.round(75 * t);
-      img.data[idx] = g;
-      img.data[idx + 1] = g;
-      img.data[idx + 2] = g;
-      img.data[idx + 3] = Math.round(235 * t);
+      // Tint relative to the measured midpoint of this column. The legacy
+      // fallback has no midpoint, so leave those cells neutral.
+      const mid = hm.midpoints?.[c];
+      const p = hm.priceMin + ((b + .5) / hm.bins) * (hm.priceMax - hm.priceMin);
+      const light = theme === "light";
+      const rgb = !mid ? (light ? [57,77,108] : [176,190,215]) :
+        p < mid ? (light ? [0,127,100] : [64,195,163]) : (light ? [194,45,77] : [242,108,136]);
+      img.data[idx] = rgb[0];
+      img.data[idx + 1] = rgb[1];
+      img.data[idx + 2] = rgb[2];
+      img.data[idx + 3] = Math.round((light ? 150 : 177) * t);
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -206,34 +219,27 @@ function usableHeatmap<T extends { priceMin: number | null; priceMax: number | n
 export default function OrderflowPage() {
   const { t, timezone, locale } = useI18n();
   const { theme } = useTheme();
+  const l = mapCopy[locale];
   // CHART_COLORS — общий мутируемый объект (см. lib/candlestickChart.ts):
   // синхронизируем прямо в рендере, ДО того как эффекты ниже перерисуют
   // канвас, точно так же, как I18nProvider синхронизирует lib/format.ts.
   setChartTheme(theme);
-  // Общий выключатель раздела из /admin/features (orderflow) — тот же приём,
-  // что у форекса/игры: страница клиентская, поэтому проверка идёт через тот
-  // же /api/features, что уже спрашивает пункт меню (DashboardNav), а не
-  // серверным редиректом. API-роуты (/api/orderflow/*) блокируются отдельно
-  // и независимо (см. lib/orderflowAccess.ts) — этот экран лишь избавляет от
-  // бесполезных «Error» на графике, если раздел выключен.
+  // Доступ приходит вместе со списком рынков. До ответа не запрашиваем
+  // дополнительные индикаторы, даже если они были выбраны в прошлый раз.
   const [featureBlocked, setFeatureBlocked] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/features?key=orderflow")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => {
-        if (alive && j && j.value?.enabled === false) setFeatureBlocked(true);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-  const [range, setRange] = useState<string>("1d");
+  const [access, setAccess] = useState<OrderflowIndicators | null>(null);
+  const [range, setRange] = useState<string>("5m");
   const [symbol, setSymbol] = useState("BTCUSDT");
   const [exchange, setExchange] = useState("binance-futures");
-  const [data, setData] = useState<Resp | null>(null);
-  const [loading, setLoading] = useState(true);
+  const instrument = symbol + "|" + exchange;
+  const marketKey = instrument + "|" + range;
+  const [response, setData] = useState<Resp | null>(null);
+  const [loadedKey, setLoadedKey] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const loadingMarket = loadedKey !== marketKey;
+  // Не показываем прежнюю цену, пока в новом рынке загружаются свечи.
+  const data = loadingMarket ? null : response;
+  const loading = loadingMarket || refreshing;
   // Свечи уже нарисованы, карта лимиток ещё считается (вторая фаза load).
   const [overlaysLoading, setOverlaysLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -245,30 +251,59 @@ export default function OrderflowPage() {
   const [metaSymbols, setMetaSymbols] = useState<string[]>(FALLBACK_SYMBOLS);
   const [metaExchanges, setMetaExchanges] = useState<string[]>(FALLBACK_EXCHANGES);
   const [metaMinCoins, setMetaMinCoins] = useState<Record<string, number>>({});
-  const [vpData, setVpData] = useState<VPData | null>(null);
-  const [vpLoading, setVpLoading] = useState(false);
-  const [vpError, setVpError] = useState<string | null>(null);
-  const [divergenceSignals, setDivergenceSignals] = useState<DivergenceSignal[]>([]);
-  const [divLoading, setDivLoading] = useState(false);
-  const [divError, setDivError] = useState<string | null>(null);
   const [showDivergence, setShowDivergence] = useState(true);
-  // Профиль объёма поверх свечей (VPVR). По умолчанию выключен: он затемняет
-  // правый край, где стоят самые свежие свечи — это осознанный выбор
-  // пользователя, а не то, что должно включаться само.
   const [showVpOverlay, setShowVpOverlay] = useState(false);
-  const [imbalanceData, setImbalanceData] = useState<Imbalance | null>(null);
-  // Значение нигде не читается — лента скорости рисуется из data напрямую;
-  // сеттер оставлен, чтобы не потерять сброс при смене инструмента.
-  const [, setSpeedData] = useState<SpeedOfTape | null>(null);
-  const [imbalanceLoading, setImbalanceLoading] = useState(false);
-  const [imbalanceError, setImbalanceError] = useState<string | null>(null);
-  const [absorptionSignals, setAbsorptionSignals] = useState<AbsorptionSignal[]>([]);
-  const [absorptionLoading, setAbsorptionLoading] = useState(false);
-  const [absorptionError, setAbsorptionError] = useState<string | null>(null);
   const [showAbsorption, setShowAbsorption] = useState(true);
-  const [drawings, setDrawings] = useState<DrawingRow[]>([]);
-  const [, setDrawingsLoading] = useState(false);
-  const [, setDrawingsError] = useState<string | null>(null);
+  const { ref: fsRef, active: fsActive, toggle: fsToggle } = useFullscreen<HTMLDivElement>();
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [prefs, setPrefs] = useState(() => mapPrefs());
+  const change = (patch: Partial<MapPrefs>) => setPrefs(prev => ({ ...prev, ...patch }));
+  const { market, interval: supportedInterval } = marketSupport(symbol, exchange, range);
+  const depthAllowed = access?.orderflowDepth === true;
+  const interval = depthAllowed ? supportedInterval : null;
+  const tabs = availableIndicators(!!interval, !!access?.orderflowTape, !!access?.imbalanceIndicator);
+  const indicator = tabs.includes(prefs.indicator) ? prefs.indicator : "cvd";
+  const enabled = hydrated && !featureBlocked;
+  const depthEnabled = enabled && interval && (prefs.depth.visible || needsDepth(indicator));
+  const feed = useMarketFeed<DepthFrame>(
+    depthEnabled ? `/api/orderflow/depth?symbol=${symbol}&interval=${interval}` : null, mergeDepth,
+  );
+  const panel = feed.data?.panels.find(p => p.exchange === exchange);
+  const regions = useMemo(() => mapZones(panel, interval, prefs.depth, theme), [panel, interval, prefs.depth, theme]);
+  const study = useMemo(() => makeStudy(indicator, prefs.cumulative, data?.delta ?? null, panel, interval),
+    [indicator, prefs.cumulative, data?.delta, panel, interval]);
+  const depthStatus = useMemo(() => {
+    if (!depthEnabled) return null;
+    if (feed.error) return t(feed.error);
+    if (!panel) return t("common.loading");
+    if (!panel.bars.some(b => b.levels)) return l.missing;
+    if (prefs.depth.visible && !panel.bars.some(b => b.z?.some(z => z !== null))) {
+      const n = Math.max(0, ...panel.bars.map(b => b.history));
+      return n < MIN_SAMPLES ? l.warm + " " + n + "/" + MIN_SAMPLES : l.partial;
+    }
+    return null;
+  }, [depthEnabled, feed.error, t, panel, l, prefs.depth.visible]);
+
+  const details = panels.filter(key => {
+    if (key === "volumeProfile") return access?.volumeProfile;
+    if (key === "divergenceTitle") return access?.divergenceScanner;
+    if (key === "imbalanceTitle") return access?.imbalanceIndicator;
+    return true;
+  });
+  const openDetail = !fsActive && detail && details.includes(detail) ? detail : null;
+  const q = new URLSearchParams({symbol, exchange, period:periodByRange[range]}).toString();
+  const vp = useMapDetail<{volumeProfile:VPData}>(enabled && openDetail === "volumeProfile" ? "/api/orderflow/volume-profile?" + q : null);
+  const imbalance = useMapDetail<{imbalance:Imbalance}>(enabled && openDetail === "imbalanceTitle" ? "/api/orderflow/imbalance?" + q : null);
+  const divergence = useMapDetail<{divergence:{signals:DivergenceSignal[]}}>(
+    enabled && access?.divergenceScanner && (showDivergence || openDetail === "divergenceTitle") ? "/api/orderflow/divergence?" + q + "&interval=" + range : null);
+  const absorption = useMapDetail<{absorption:{signals:AbsorptionSignal[]}}>(
+    enabled && (showAbsorption || openDetail === "absorptionTitle")
+      ? "/api/orderflow/absorption?" + new URLSearchParams({symbol,exchange,period:range}) : null);
+  const divergenceSignals = divergence.data?.divergence?.signals ?? EMPTY_DIVERGENCES;
+  const absorptionSignals = absorption.data?.absorption?.signals ?? EMPTY_ABSORPTIONS;
+  const [drawingRows, setDrawings] = useState<DrawingRow[]>([]);
+  const [loadedInstrument, setLoadedInstrument] = useState("");
+  const drawings = loadedInstrument === instrument ? drawingRows : EMPTY_DRAWINGS;
   const [showDrawings, setShowDrawings] = useState(true);
   const [activeTool, setActiveTool] = useState<DrawingToolType | null>(null);
   const [drawingPoints, setDrawingPoints] = useState<DrawingPoint[]>([]);
@@ -280,13 +315,15 @@ export default function OrderflowPage() {
   const lastMovedDrawingRef = useRef<{ id: string; points: DrawingPoint[] } | null>(null);
 
   // Разворот карточки с графиком (свечи + дельта) на весь экран.
-  const { ref: fsRef, active: fsActive, toggle: fsToggle } = useFullscreen<HTMLDivElement>();
+  const [fullSettings, setFullSettings] = useState(false);
   // Пока график открыт, монитор не гаснет (см. lib/useWakeLock.ts).
   useWakeLock();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const zoneReadout = useRef<ZoneReadout>(null);
+  const skipZoneClick = useRef(false);
   const deltaRef = useRef<HTMLCanvasElement>(null);
-  const offRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
+  const offRef = useRef<{ key: string; source: ObHeatmap; canvas: HTMLCanvasElement } | null>(null);
   // Кэш fYMin/fYMax/candleStep — иначе draw() проходил бы весь массив свечей
   // (до MAX_HISTORY_CANDLES) на каждый вызов, включая чисто hover-редрои.
   const rangeCacheRef = useRef<{
@@ -357,28 +394,23 @@ export default function OrderflowPage() {
   const gamma = useMemo(() => 1 - (brightness / 100) * 0.8, [brightness]);
   const minT = useMemo(() => minPct / 100, [minPct]);
 
-  const loadDrawings = useCallback(async () => {
-    setDrawingsLoading(true);
-    setDrawingsError(null);
+  const drawingsRequest = useRef<AbortController | null>(null);
+  const loadDrawings = useCallback(async (signal: AbortSignal) => {
     try {
-      const res = await fetch(`/api/orderflow/drawings?symbol=${symbol}&exchange=${exchange}`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Error" }));
-        setDrawingsError(err.error ?? "Error");
-        setDrawings([]);
-        return;
-      }
-      const d = await res.json();
-      setDrawings(d.drawings ?? []);
+      const q = new URLSearchParams({symbol, exchange});
+      const res = await fetch(`/api/orderflow/drawings?${q}`, {signal});
+      const rows = res.ok ? (await res.json()).drawings : [];
+      if (signal.aborted) return;
+      setDrawings(rows ?? []);
     } catch {
-      setDrawingsError("Network error");
+      if (signal.aborted) return;
       setDrawings([]);
-    } finally {
-      setDrawingsLoading(false);
     }
-  }, [symbol, exchange]);
+    setLoadedInstrument(instrument);
+  }, [symbol, exchange, instrument]);
 
   const saveDrawing = useCallback(async (toolType: DrawingToolType, pts: DrawingPoint[]) => {
+    const request = drawingsRequest.current;
     try {
       const res = await fetch("/api/orderflow/drawings", {
         method: "POST",
@@ -391,8 +423,8 @@ export default function OrderflowPage() {
         return;
       }
       const d = await res.json();
-      if (d.drawing) {
-        setDrawings(prev => [...prev, d.drawing]);
+      if (d.drawing && !request?.signal.aborted) {
+        setDrawings(prev => [...prev.filter(row => row.id !== d.drawing.id), d.drawing]);
       }
     } catch (err) {
       console.error("[drawings] save error:", err);
@@ -472,9 +504,18 @@ export default function OrderflowPage() {
     return merged;
   }, [data, historyVersion]);
 
+  const historyRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    historyRequest.current?.abort();
+    loadingHistoryRef.current = false;
+  }, [symbol,exchange,range]);
+
   const loadMoreHistory = useCallback(async () => {
     if (loadingHistoryRef.current || !hasMoreHistoryRef.current || !data) return;
     const before = earliestFetchedRef.current ?? (historyRef.current.length ? historyRef.current[0].t : data.from);
+    const request = new AbortController();
+    historyRequest.current = request;
+    const { signal } = request;
     loadingHistoryRef.current = true;
     setLoadingHistory(true);
     try {
@@ -482,14 +523,16 @@ export default function OrderflowPage() {
       // придут вторым запросом: при скролле влево, как и при первой загрузке,
       // график должен появляться сразу, а карта — дорисовываться поверх.
       const res = await fetch(
-        `/api/orderflow/history?symbol=${symbol}&exchange=${exchange}&range=${range}&before=${before}&limit=500&overlays=0`,
+        `/api/orderflow/history?symbol=${symbol}&exchange=${exchange}&range=${range}&before=${before}&limit=500&overlays=0`, { signal },
       );
+      if (signal.aborted) return;
       if (!res.ok) {
         hasMoreHistoryRef.current = false;
         setHistoryVersion((v) => v + 1); // перерисовать — показать "начало истории"
         return;
       }
       const d = (await res.json()) as { candles: Candle[]; hasMore: boolean };
+      if (signal.aborted) return;
       if (!d.candles?.length) {
         hasMoreHistoryRef.current = false;
         setHistoryVersion((v) => v + 1); // перерисовать — показать "начало истории"
@@ -506,10 +549,11 @@ export default function OrderflowPage() {
       // истории отдаётся из кэша, а не считается заново.
       const segFrom = d.candles[0].t;
       const segRes = await fetch(
-        `/api/orderflow/segment?symbol=${symbol}&exchange=${exchange}&range=${range}&from=${segFrom}&to=${before}`,
+        `/api/orderflow/segment?symbol=${symbol}&exchange=${exchange}&range=${range}&from=${segFrom}&to=${before}`, {signal},
       );
       if (!segRes.ok) return; // свечи уже видны — прокрутка осталась рабочей
       const seg = (await segRes.json()) as { heatmap?: ObHeatmap | null; footprint?: Footprint | null };
+      if (signal.aborted) return;
       if (seg.heatmap || seg.footprint) {
         const segment: HistorySegment = {
           from: segFrom,
@@ -529,15 +573,17 @@ export default function OrderflowPage() {
       // тихая сетевая ошибка — следующий триггер (pan/zoom) попробует снова,
       // hasMoreHistoryRef не трогаем (не факт, что история кончилась)
     } finally {
-      loadingHistoryRef.current = false;
-      setLoadingHistory(false);
+      if (!signal.aborted) {
+        loadingHistoryRef.current = false;
+        setLoadingHistory(false);
+      }
     }
   }, [data, symbol, exchange, range]);
 
   const redrawAllRef = useRef<() => void>(() => {});
   const {
-    viewRef, layoutRef, boundsRef, hoverRef, snappedRef, drawingDragRef, drawingResizeRef,
-    onMove, onLeave, onDown, onUp, onDouble,
+    viewRef, layoutRef, boundsRef, hoverRef, snappedRef, dragRef, drawingDragRef, drawingResizeRef,
+    onMove, onLeave, onDown, onUp, onDouble, zoomTime,
   } = useChartInteractions({
     canvasRef,
     getCandles: getMergedCandles,
@@ -571,26 +617,36 @@ export default function OrderflowPage() {
   // Фазы идут ПОСЛЕДОВАТЕЛЬНО, а не параллельно: тяжёлая агрегация иначе
   // конкурирует со свечами за пул соединений Prisma и за ядра сервера, и
   // свечи приходят почти одновременно с ней — то есть весь смысл теряется.
+  const mainRequest = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+    mainRequest.current?.abort();
+    const controller = new AbortController();
+    mainRequest.current = controller;
+    const { signal } = controller;
+    let receivedCandles = false;
     try {
-      const q = `range=${range}&symbol=${symbol}&exchange=${exchange}`;
+      const q = new URLSearchParams({range, symbol, exchange}).toString();
       // Фаза 1 — свечи.
-      const res = await fetch(`/api/orderflow/candles?${q}`);
+      const res = await fetch(`/api/orderflow/candles?${q}`, {signal});
       const d = await res.json();
+      if (signal.aborted) return;
+      setLoadedKey(marketKey);
+      setRefreshing(false);
       if (!res.ok) {
         setError(d.error ?? "Error");
         setData(null);
         return;
       }
+      receivedCandles = true;
+      setError(null);
       offRef.current = null;
       setData({ ...d, heatmap: null, delta: null, footprint: null, bigTrades: [] });
-      setLoading(false);
 
       // Фаза 2 — наложения на ту же границу окна, что у свечей.
       setOverlaysLoading(true);
-      const res2 = await fetch(`/api/orderflow?${q}&tz=${timezone}&candles=0&to=${d.to}`);
+      const res2 = await fetch(`/api/orderflow?${q}&tz=${timezone}&candles=0&to=${d.to}`, {signal});
+      if (signal.aborted) return;
+      if (res2.status === 403) return setFeatureBlocked(true);
       if (!res2.ok) {
         // Свечи уже нарисованы — страница остаётся рабочей, сообщаем только про
         // наложения.
@@ -599,33 +655,57 @@ export default function OrderflowPage() {
         return;
       }
       const d2 = await res2.json();
+      if (signal.aborted) return;
+      if (d2.indicators) setAccess(d2.indicators);
       setData((prev) => (prev ? { ...prev, ...d2, candles: prev.candles } : prev));
     } catch (e) {
+      if (signal.aborted) return;
+      if (!receivedCandles) setData(null);
       setError("Network error");
       console.error("[orderflow] load error:", e);
     } finally {
-      setLoading(false);
-      setOverlaysLoading(false);
+      if (!signal.aborted) {
+        setLoadedKey(marketKey);
+        setRefreshing(false);
+        setOverlaysLoading(false);
+        mainRequest.current = null;
+      }
     }
-  }, [range, symbol, exchange, timezone]);
+  }, [range, symbol, exchange, timezone, marketKey]);
 
   useEffect(() => {
     // Ждём чтения сохранённых настроек: иначе первый запрос уходит за
     // дефолтным BTCUSDT 5m, а не за тем, что человек выбрал в прошлый раз.
-    if (!hydrated) return;
-    load();
-  }, [load, hydrated]);
+    if (!enabled) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load updates state only after the network response
+    void load();
+    return () => mainRequest.current?.abort();
+  }, [load, enabled]);
 
   useEffect(() => {
     const s = readChartPrefs(PREFS_KEY);
     /* eslint-disable react-hooks/set-state-in-effect -- localStorage читается только на клиенте */
-    const savedRange = prefString(s.range, RANGES);
+    // Учитываем прямую ссылку до первого запроса карты.
+    const query = new URLSearchParams(window.location.search);
+    const linkedSymbol = query.get("symbol");
+    const linkedExchange = query.get("exchange");
+    const linked = linkedSymbol && linkedExchange
+      && FALLBACK_SYMBOLS.includes(linkedSymbol) && FALLBACK_EXCHANGES.includes(linkedExchange);
+    const savedRange = (linked && prefString(query.get("range"), RANGES)) || prefString(s.range, RANGES);
     if (savedRange) setRange(savedRange);
-    if (typeof s.symbol === "string") setSymbol(s.symbol);
-    // "all" когда-то был вариантом в списке бирж — старую запись игнорируем.
-    if (typeof s.exchange === "string" && s.exchange !== "all") setExchange(s.exchange);
-    if (typeof s.minPct === "number") setMinPct(s.minPct);
-    if (typeof s.brightness === "number") setBrightness(s.brightness);
+    if (linked) {
+      setSymbol(linkedSymbol);
+      setExchange(linkedExchange);
+    } else {
+      if (typeof s.symbol === "string") setSymbol(s.symbol);
+      // "all" когда-то был вариантом в списке бирж — старую запись игнорируем.
+      if (typeof s.exchange === "string" && s.exchange !== "all") setExchange(s.exchange);
+    }
+    const saved = mapPrefs(s);
+    if (s.filters === undefined && window.matchMedia?.("(max-width: 750px)").matches) saved.filters = false;
+    setPrefs(saved);
+    if (typeof s.minPct === "number") setMinPct(Math.max(0,Math.min(100,s.minPct)));
+    if (typeof s.brightness === "number") setBrightness(Math.max(0,Math.min(100,s.brightness)));
     if (typeof s.clusters === "boolean") setClusters(s.clusters);
     if (typeof s.showLiq === "boolean") setShowLiq(s.showLiq);
     if (typeof s.showDivergence === "boolean") setShowDivergence(s.showDivergence);
@@ -638,17 +718,29 @@ export default function OrderflowPage() {
 
   useEffect(() => {
     if (!hydrated) return;
-    writeChartPrefs(PREFS_KEY, { range, symbol, exchange, minPct, brightness, clusters, showLiq, showDivergence, showVpOverlay, showAbsorption, showDrawings });
+    writeChartPrefs(PREFS_KEY, { ...prefs, range, symbol, exchange, minPct, brightness, clusters, showLiq, showDivergence, showVpOverlay, showAbsorption, showDrawings });
     // showDivergence раньше не было в зависимостях: тумблер дивергенций
     // сохранялся, только если следом трогали что-то ещё.
-  }, [hydrated, range, symbol, exchange, minPct, brightness, clusters, showLiq, showDivergence, showVpOverlay, showAbsorption, showDrawings]);
+  }, [hydrated, prefs, range, symbol, exchange, minPct, brightness, clusters, showLiq, showDivergence, showVpOverlay, showAbsorption, showDrawings]);
 
   useEffect(() => {
+    const controller = new AbortController();
     (async () => {
       try {
-        const res = await fetch("/api/orderflow/meta");
+        const res = await fetch("/api/orderflow/meta", { signal: controller.signal });
+        if (res.status === 403) setFeatureBlocked(true);
         if (!res.ok) return;
         const m = await res.json();
+        if (controller.signal.aborted) return;
+        const flags = m.indicators;
+        // Запоздалый ответ метаданных не должен затереть свежие права из наложений.
+        setAccess(current => current ?? {
+          orderflowDepth: flags?.orderflowDepth !== false,
+          orderflowTape: flags?.orderflowTape !== false,
+          volumeProfile: flags?.volumeProfile !== false,
+          divergenceScanner: flags?.divergenceScanner !== false,
+          imbalanceIndicator: flags?.imbalanceIndicator !== false,
+        });
         if (Array.isArray(m.symbols) && m.symbols.length) {
           setMetaSymbols(m.symbols);
           // Сохранённой монеты может уже не быть в списке — тогда откатываемся
@@ -664,150 +756,17 @@ export default function OrderflowPage() {
         // оставляем дефолты
       }
     })();
+    return () => controller.abort();
   }, []);
 
-  const rangeToVpPeriod: Record<string, string> = {
-    "5m": "1h",
-    "15m": "1h",
-    "1h": "1h",
-    "4h": "4h",
-    "12h": "12h",
-    "1d": "24h",
-    "1w": "7d",
-  };
-
-  const rangeToIndicatorPeriod: Record<string, string> = {
-    "5m": "1h",
-    "15m": "1h",
-    "1h": "1h",
-    "4h": "4h",
-    "12h": "12h",
-    "1d": "24h",
-    "1w": "7d",
-  };
-
-  // background=true — фоновый live-опрос (см. интервал ниже): не дёргаем
-  // индикатор loading/skeleton, иначе карточка "мигает"/"прыгает" каждые
-  // 15с даже когда данные почти не изменились. loading выставляем только
-  // на самую первую загрузку (или явный ручной вызов).
-  const loadVolumeProfile = useCallback(async (background = false) => {
-    if (!background) setVpLoading(true);
-    setVpError(null);
-    try {
-      const vpPeriod = rangeToVpPeriod[range] ?? "24h";
-      const res = await fetch(`/api/orderflow/volume-profile?symbol=${symbol}&exchange=${exchange}&period=${vpPeriod}`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Error" }));
-        setVpError(err.error ?? "Error");
-        setVpData(null);
-        return;
-      }
-      const d = await res.json();
-      setVpData(d.volumeProfile);
-    } catch {
-      setVpError("Network error");
-      setVpData(null);
-    } finally {
-      setVpLoading(false);
-    }
-  }, [symbol, exchange, range]);
-
-  const loadDivergence = useCallback(async (background = false) => {
-    if (!background) setDivLoading(true);
-    setDivError(null);
-    try {
-      const res = await fetch(`/api/orderflow/divergence?symbol=${symbol}&exchange=${exchange}&period=${rangeToIndicatorPeriod[range] ?? range}&interval=${range}`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Error" }));
-        setDivError(err.error ?? "Error");
-        setDivergenceSignals([]);
-        return;
-      }
-      const d = await res.json();
-      setDivergenceSignals(d.divergence?.signals ?? []);
-    } catch {
-      setDivError("Network error");
-      setDivergenceSignals([]);
-    } finally {
-      setDivLoading(false);
-    }
-  }, [symbol, exchange, range]);
-
-  const loadImbalance = useCallback(async (background = false) => {
-    if (!background) setImbalanceLoading(true);
-    setImbalanceError(null);
-    try {
-      const res = await fetch(`/api/orderflow/imbalance?symbol=${symbol}&exchange=${exchange}&period=${rangeToIndicatorPeriod[range] ?? range}`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Error" }));
-        setImbalanceError(err.error ?? "Error");
-        setImbalanceData(null);
-        setSpeedData(null);
-        return;
-      }
-      const d = await res.json();
-      setImbalanceData(d.imbalance);
-      setSpeedData(d.speedOfTape);
-    } catch {
-      setImbalanceError("Network error");
-      setImbalanceData(null);
-      setSpeedData(null);
-    } finally {
-      setImbalanceLoading(false);
-    }
-  }, [symbol, exchange, range]);
-
-  const loadAbsorption = useCallback(async (background = false) => {
-    if (!background) setAbsorptionLoading(true);
-    setAbsorptionError(null);
-    try {
-      const res = await fetch(`/api/orderflow/absorption?symbol=${symbol}&exchange=${exchange}&period=${range}`);
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Error" }));
-        setAbsorptionError(err.error ?? "Error");
-        setAbsorptionSignals([]);
-        return;
-      }
-      const d = await res.json();
-      setAbsorptionSignals(d.absorption?.signals ?? []);
-    } catch {
-      setAbsorptionError("Network error");
-      setAbsorptionSignals([]);
-    } finally {
-      setAbsorptionLoading(false);
-    }
-  }, [symbol, exchange, range]);
-
-
-  // Все наложения ждут `hydrated` по той же причине, что и свечи: до чтения
-  // localStorage состояние держит дефолтные BTCUSDT/1d, и без гейта каждая
-  // загрузка страницы уходила в сеть дважды — сначала за чужим таймфреймом,
-  // потом за сохранённым. Лишние тяжёлые агрегации на сервере и мигание
-  // индикаторов на экране.
   useEffect(() => {
-    if (!hydrated) return;
-    loadVolumeProfile();
-  }, [loadVolumeProfile, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    loadDivergence();
-  }, [loadDivergence, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    loadImbalance();
-  }, [loadImbalance, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    loadAbsorption();
-  }, [loadAbsorption, hydrated]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    loadDrawings();
-  }, [loadDrawings, hydrated]);
+    if (!enabled) return;
+    const controller = new AbortController();
+    drawingsRequest.current = controller;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- state updates follow the asynchronous drawings request
+    void loadDrawings(controller.signal);
+    return () => controller.abort();
+  }, [loadDrawings, enabled]);
 
   // LIVE идёт двумя разными темпами, потому что данные живут по-разному.
   //
@@ -824,62 +783,59 @@ export default function OrderflowPage() {
   const LIVE_OVERLAYS_MS = 60_000;
 
   useEffect(() => {
-    let cancelled = false;
-    const q = `range=${range}&symbol=${symbol}&exchange=${exchange}`;
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const q = new URLSearchParams({range, symbol, exchange}).toString();
 
+    let fetchingCandles = false;
+    let fetchingOverlays = false;
     const tickCandles = async () => {
-      if (document.hidden) return;
+      if (document.hidden || !navigator.onLine || mainRequest.current || fetchingCandles) return;
+      fetchingCandles = true;
       try {
-        const res = await fetch(`/api/orderflow/candles?${q}`);
-        if (!res.ok || cancelled) return;
+        const res = await fetch(`/api/orderflow/candles?${q}`, {signal});
+        if (!res.ok || signal.aborted) return;
         const d = await res.json();
-        offRef.current = null;
+        if (signal.aborted || mainRequest.current) return;
         // Наложения не трогаем — они живут своим циклом.
-        setData((prev) => (prev ? { ...prev, candles: d.candles, to: d.to } : d));
+        setData((prev) => (prev && prev.to > d.to ? prev : prev ? { ...prev, candles: d.candles, to: d.to } : d));
+        setError(null);
       } catch {
-        // тихо
+        // The next tick will retry.
+      } finally {
+        fetchingCandles = false;
       }
     };
 
     const tickOverlays = async () => {
-      if (document.hidden) return;
+      if (document.hidden || !navigator.onLine || mainRequest.current || fetchingOverlays) return;
+      fetchingOverlays = true;
       try {
-        const res = await fetch(`/api/orderflow?${q}&tz=${timezone}&candles=0`);
-        if (!res.ok || cancelled) return;
+        const res = await fetch(`/api/orderflow?${q}&tz=${timezone}&candles=0`, {signal});
+        if (!signal.aborted && res.status === 403) return setFeatureBlocked(true);
+        if (!res.ok || signal.aborted) return;
         const d = await res.json();
+        if (signal.aborted || mainRequest.current) return;
+        if (d.indicators) setAccess(d.indicators);
         setData((prev) => (prev ? { ...prev, ...d, candles: prev.candles, to: prev.to } : prev));
       } catch {
-        // тихо
+        // The next tick will retry.
+      } finally {
+        fetchingOverlays = false;
       }
     };
 
     const ivC = setInterval(tickCandles, LIVE_CANDLES_MS);
     const ivO = setInterval(tickOverlays, LIVE_OVERLAYS_MS);
     return () => {
-      cancelled = true;
+      controller.abort();
       clearInterval(ivC);
       clearInterval(ivO);
     };
-  }, [range, symbol, exchange, timezone]);
+  }, [enabled, range, symbol, exchange, timezone]);
 
-  // Второстепенные индикаторы (Volume Profile, Divergence, Imbalance,
-  // Absorption) раньше грузились только один раз при смене symbol/exchange/
-  // range и не обновлялись — в реальном времени жил только основной график
-  // свечей/карты ордеров. Реже основного (15с
-  // вместо 3с): это более тяжёлые SQL-агрегации (детекция паттернов), нет
-  // смысла гонять их так же часто, как обновление цены.
-  useEffect(() => {
-    const iv = setInterval(() => {
-      if (document.hidden) return;
-      loadVolumeProfile(true);
-      loadDivergence(true);
-      loadImbalance(true);
-      loadAbsorption(true);
-    }, 15000);
-    return () => clearInterval(iv);
-  }, [loadVolumeProfile, loadDivergence, loadImbalance, loadAbsorption]);
-
-  const draw = useCallback(() => {
+  const draw = useCallback((click?: { mx: number; my: number }) => {
     const cv = canvasRef.current;
     // Карта лимиток приходит второй фазой загрузки, поэтому её может ещё не
     // быть — свечи рисуем сразу, а heatmap ложится поверх, когда доедет.
@@ -888,19 +844,14 @@ export default function OrderflowPage() {
     if (!cv || !data) return;
     const hm = usableHeatmap(data.heatmap);
     const candles = getMergedCandles();
-    const dpr = window.devicePixelRatio || 1;
-    const W = cv.clientWidth;
-    const H = cv.clientHeight;
-    cv.width = Math.round(W * dpr);
-    cv.height = Math.round(H * dpr);
-    const ctx = cv.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const surface = prepareMapCanvas(cv);
+    if (!surface) return;
+    const { ctx, W, H } = surface;
     ctx.fillStyle = CHART_COLORS.bg;
     ctx.fillRect(0, 0, W, H);
 
-    const PP = PRICE_AXIS_W;
-    const layout = computePlotLayout(W, H, PADB);
+    const PP = profileWidth(W);
+    const layout = computePlotLayout(W, H, PADB, PP);
     const { plotX, plotW, plotH } = layout;
     layoutRef.current = { plotX, plotW, plotH };
 
@@ -958,30 +909,36 @@ export default function OrderflowPage() {
     const yspan = yMax - yMin || 1;
     const sy = (p: number) => plotH - ((p - yMin) / yspan) * plotH;
 
+    // Keep drawing styles local to this frame when reusing the backing buffer.
+    ctx.save();
     ctx.save();
     ctx.beginPath();
     ctx.rect(plotX, 0, plotW, plotH);
     ctx.clip();
 
+    const [hmStart, hmEnd] = hm?.times.length ? columnBounds(hm.times) : [t0,t1];
+    const hmX0 = sx(hmStart), hmX1 = sx(hmEnd);
     if (showLiq) {
       // Сначала — догруженные куски истории (каждый со своей сеткой времени и
       // цен), затем поверх живое окно. Без этого при скролле влево оставались
       // одни свечи: карта лимиток заканчивалась на границе исходного окна.
-      const sig = `${minT}:${gamma}`;
+      const sig = `${minT}:${gamma}:${theme}`;
       if (segOffscreenRef.current.sig !== sig) {
         segOffscreenRef.current = { sig, map: new Map() };
       }
       const segMap = segOffscreenRef.current.map;
       ctx.imageSmoothingEnabled = false;
+      for (const from of segMap.keys()) {
+        if (!historySegmentsRef.current.some(segment => segment.from === from)) segMap.delete(from);
+      }
       for (const seg of historySegmentsRef.current) {
         const shm = usableHeatmap(seg.heatmap);
         if (!shm || !shm.cols || !shm.times.length) continue;
-        const segT0 = shm.times[0];
-        const segT1 = shm.times[shm.cols - 1];
+        const [segT0, segT1] = columnBounds(shm.times);
         if (segT1 < t0 || segT0 > t1) continue; // целиком за пределами видимого окна
         let raster = segMap.get(seg.from);
         if (!raster) {
-          raster = buildOffscreen(shm, minT, gamma);
+          raster = buildOffscreen(shm, minT, gamma, theme);
           segMap.set(seg.from, raster);
         }
         const x0 = sx(segT0);
@@ -997,12 +954,10 @@ export default function OrderflowPage() {
       ctx.imageSmoothingEnabled = true;
 
       if (hm) {
-      const key = `${data.from}:${data.to}:${minT}:${gamma}`;
-      if (!offRef.current || offRef.current.key !== key) {
-        offRef.current = { key, canvas: buildOffscreen(hm, minT, gamma) };
+      const key = sig;
+      if (!offRef.current || offRef.current.key !== key || offRef.current.source !== hm) {
+        offRef.current = { key, source: hm, canvas: buildOffscreen(hm, minT, gamma, theme) };
       }
-      const hmX0 = sx(hm.times[0] ?? t0);
-      const hmX1 = sx(hm.times[hm.cols - 1] ?? t1);
       const hmYTop = sy(hm.priceMax);
       const hmYBot = sy(hm.priceMin);
       ctx.imageSmoothingEnabled = false;
@@ -1018,7 +973,7 @@ export default function OrderflowPage() {
         const cellW = (colSpanMs / xspan) * plotW;
         const priceStep = (hm.priceMax - hm.priceMin) / hm.bins;
         const cellH = (priceStep / yspan) * plotH;
-        if (cellW >= 14 && cellH >= 7) {
+        if (cellW >= 30 && cellH >= 11) {
           ctx.font = `${Math.min(11, Math.max(7, cellH - 2))}px ui-sans-serif, system-ui`;
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
@@ -1028,14 +983,14 @@ export default function OrderflowPage() {
             const col = hm.grid[c];
             for (let b = 0; b < hm.bins; b++) {
               const val = col[b];
-              if (val / hm.maxVal < 0.2) continue;
+              if (val / hm.maxVal < Math.max(minT, .2)) continue;
               if ((b > 0 && col[b - 1] > val) || (b < hm.bins - 1 && col[b + 1] > val)) continue;
               if ((hm.grid[c - 1]?.[b] ?? 0) > val || (hm.grid[c + 1]?.[b] ?? 0) > val) continue;
               const price = hm.priceMin + ((b + 0.5) / hm.bins) * (hm.priceMax - hm.priceMin);
               const y = sy(price);
               if (y < 0 || y > plotH) continue;
-              ctx.fillStyle = "#0a0b10";
-              ctx.fillText(fmtVal(val), x, y);
+              ctx.fillStyle = CHART_COLORS.tooltipText;
+              ctx.fillText(fmtVal(val), x, y, cellW - 3);
             }
           }
           ctx.textAlign = "left";
@@ -1044,9 +999,14 @@ export default function OrderflowPage() {
       }
       } // if (hm)
     }
+    const hov = hoverRef.current;
+    const hit = regions.length ? paintZones(ctx, regions, prefs.depth.opacity, sx, sy, layout, click ?? hov) : undefined;
+    const displayedZone = zoneReadout.current?.(hit, !!click);
     ctx.restore();
 
-    if (hm && hm.profileMax > 0) {
+    if (prefs.depth.visible && prefs.depth.profile && panel?.profile) {
+      paintProfile(ctx, panel.profile, PP, plotH, sy);
+    } else if (showLiq && hm && hm.profileMax > 0) {
       const pb = hm.profileBid;
       const pa = hm.profileAsk;
       const hmSpan = hm.priceMax - hm.priceMin || 1;
@@ -1061,7 +1021,7 @@ export default function OrderflowPage() {
         ctx.fillStyle = pb[b] >= pa[b] ? "rgba(22,199,132,0.75)" : "rgba(234,57,67,0.75)";
         ctx.fillRect(PADL, y - binH / 2, len, Math.max(1, binH));
       }
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.strokeStyle = CHART_COLORS.grid;
       ctx.beginPath();
       ctx.moveTo(plotX - 1, 0);
       ctx.lineTo(plotX - 1, plotH);
@@ -1083,7 +1043,7 @@ export default function OrderflowPage() {
     // footprint (реальный объём по каждой цене), а не берётся из панели:
     // панель показывает фиксированный период, не связанный с тем, что на
     // экране после зума/панорамы.
-    if (showVpOverlay && fp) {
+    if (access?.volumeProfile && showVpOverlay && fp) {
       drawVolumeProfileOverlay(ctx, sy, plotX, plotW, plotH, profileFromFootprint(fp.candles, t0, t1));
     }
 
@@ -1138,7 +1098,7 @@ export default function OrderflowPage() {
             const label = fmtVal(vol);
             const w = ctx.measureText(label).width;
             if (len >= w + 6) {
-              ctx.fillStyle = "#f0f4fa";
+              ctx.fillStyle = CHART_COLORS.tooltipText;
               ctx.fillText(label, x0 + 4, y + rowPx / 2);
             }
           }
@@ -1187,7 +1147,6 @@ export default function OrderflowPage() {
 
     // Live-preview при рисовании: от первой точки до курсора
     if (activeTool && drawingPoints.length === 1) {
-      const hov = hoverRef.current;
       if (hov && hov.mx >= plotX && hov.mx <= plotX + plotW && hov.my >= 0 && hov.my <= plotH) {
         const x1 = sx(drawingPoints[0].t);
         const y1 = sy(drawingPoints[0].price);
@@ -1223,7 +1182,7 @@ export default function OrderflowPage() {
       drawAbsorptionMarkers(ctx, sx, sy, plotX, plotW, plotH, absorptionSignals, candles);
     }
 
-    if (showDivergence && divergenceSignals.length) {
+    if (access?.divergenceScanner && showDivergence && divergenceSignals.length) {
       // Дивергенция считается на сервере с более широким lookback, чем окно
       // реально загруженных свечей — метки старше первой загруженной свечи
       // фильтруем, иначе при зуме/панораме за пределы загруженных данных они
@@ -1236,16 +1195,18 @@ export default function OrderflowPage() {
       drawDivergenceMarkers(ctx, sx, sy, plotX, plotW, plotH, visibleDivergenceSignals);
     }
 
-    const last = candles.length ? candles[candles.length - 1].c : (hm?.price ?? 0);
+    const currentCandle = candles.at(-1);
+    const last = currentCandle?.c ?? hm?.price ?? 0;
     const yp = sy(last);
-    drawLastPriceTag(ctx, last, yp, layout);
+    const tagColor = currentCandle && last !== currentCandle.o
+      ? last > currentCandle.o ? CHART_COLORS.up : CHART_COLORS.down : CHART_COLORS.accent;
+    drawLastPriceTag(ctx, last, yp, layout, tagColor, marketPrice(last));
 
     // Инструмент слева вверху и водяной знак справа внизу — после данных,
     // но до курсора: см. drawChartWatermarks.
-    drawChartWatermarks(ctx, data.symbol, layout);
+    drawChartWatermarks(ctx, "", layout);
 
-    const hov = hoverRef.current;
-    if (hov && hov.mx >= plotX && hov.mx <= plotX + plotW && hov.my <= plotH) {
+    if (hov && hov.mx >= plotX && hov.mx <= plotX + plotW && hov.my >= 0 && hov.my <= plotH) {
       // Если активен инструмент рисования и магнит — смещаем перекрестие к snapped позиции
       let cx = hov.mx;
       let cy = hov.my;
@@ -1271,8 +1232,6 @@ export default function OrderflowPage() {
       const ms = t0 + ((cx - plotX) / plotW) * xspan;
       const priceH = yMin + (1 - cy / plotH) * yspan;
 
-      const hmX0 = hm ? sx(hm.times[0] ?? t0) : 0;
-      const hmX1 = hm ? sx(hm.times[hm.cols - 1] ?? t1) : 0;
       const insideHeatmap = !!hm &&
         cx >= Math.min(hmX0, hmX1) && cx <= Math.max(hmX0, hmX1) &&
         priceH >= hm.priceMin && priceH <= hm.priceMax;
@@ -1281,7 +1240,7 @@ export default function OrderflowPage() {
       const binIdx = hm ? Math.max(0, Math.min(hm.bins - 1, Math.floor(((priceH - hm.priceMin) / (hm.priceMax - hm.priceMin || 1)) * hm.bins))) : 0;
       const vol = insideHeatmap && hm ? (hm.grid[colIdx]?.[binIdx] ?? 0) : 0;
 
-      drawPriceCrosshairTag(ctx, priceH, cy, layout);
+      drawPriceCrosshairTag(ctx, priceH, cy, layout, marketPrice(priceH));
 
       const stepMs = candles.length > 1 ? candles[1].t - candles[0].t : 0;
       const cndl = stepMs ? candles.find((k) => ms >= k.t && ms < k.t + stepMs) : undefined;
@@ -1289,66 +1248,31 @@ export default function OrderflowPage() {
       drawTimeCrosshairTag(ctx, timeLabel, cx, layout);
 
       const base = baseAsset(data.symbol);
-      const hasWall = showLiq && insideHeatmap && !!hm && hm.maxVal > 0 && vol / hm.maxVal >= minT;
-      if (hasWall) {
-        const lines = [
-          t("of.tipLimitOrder"),
-          `${fmtP(priceH)} · ${fmtVal(vol)} ${base}`,
-        ];
-        drawTooltipBox(ctx, lines, cx, cy, layout);
+      const hasWall = showLiq && insideHeatmap && !!hm && vol > 0 && hm.maxVal > 0 && vol / hm.maxVal >= minT;
+      if (hasWall && !displayedZone) {
+        drawTooltipBox(ctx, [t("of.tipLimitOrder"), `${marketPrice(priceH)} · ${fmtVal(vol)} ${base}`], cx, cy, layout);
       }
     }
-  }, [data, minT, gamma, clusters, showLiq, showVpOverlay, showDivergence, divergenceSignals, showAbsorption, absorptionSignals, showDrawings, drawings, selectedDrawingId, t, range, timezone, locale, activeTool, drawingPoints, magnet, getMergedCandles, mergedFootprint, historyVersion]);
+    ctx.restore();
+  }, [access, data, theme, regions, prefs.depth, panel, minT, gamma, clusters, showLiq, showVpOverlay, showDivergence, divergenceSignals, showAbsorption, absorptionSignals, showDrawings, drawings, selectedDrawingId, t, range, timezone, locale, activeTool, drawingPoints, magnet, getMergedCandles, mergedFootprint, historyVersion, boundsRef, drawingDragRef, drawingResizeRef, hoverRef, layoutRef, snappedRef, viewRef]);
 
   const drawDelta = useCallback(() => {
     const cv = deltaRef.current;
     if (!cv || !data) return;
-    const dpr = window.devicePixelRatio || 1;
-    const W = cv.clientWidth;
-    const H = cv.clientHeight;
-    cv.width = Math.round(W * dpr);
-    cv.height = Math.round(H * dpr);
-    const ctx = cv.getContext("2d");
-    if (!ctx) return;
-    // Без этого на любом экране с devicePixelRatio > 1 (обычное дело — Retina
-    // и большинство современных мониторов, 2x) весь рисунок идёт в логических
-    // координатах (W×H) поверх физического canvas размером (W*dpr)×(H*dpr) —
-    // то есть буквально помещается только в левую половину буфера при dpr=2,
-    // а правая половина остаётся непрокрашенной (сквозь неё виден фон
-    // страницы). Именно поэтому Δ/CVD визуально "обрывался" на середине
-    // ширины панели независимо от диапазона дат — основной draw() эту
-    // трансформацию уже применяет, здесь её просто не было.
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Та же временная шкала (t0/t1), что у самих свечей (viewRef), БЕЗ
-    // клэмпа к [data.from, data.to] — так подписи Δ/CVD всегда стоят под
-    // теми же свечами по X, что и на графике выше (как на форекс-графике,
-    // ForexView.tsx, где точно так же напрямую берётся viewRef). Раньше тут
-    // был клэмп, растягивавший загруженный кусок дельты на всю ширину —
-    // при виде шире окна [data.from,data.to] (zoom-out до предела, дозагрузка
-    // истории свечей) это чинило "сжатую в полоску" дельту, но ценой сдвига
-    // её относительно свечей ("начинается с середины"). Так честнее: если
-    // дельты для части видимого диапазона нет — там просто пусто, а не
-    // подрисованный кусок не в том месте.
+    const surface = prepareMapCanvas(cv);
+    if (!surface) return;
+    const { ctx, W, H } = surface;
+    // Общая со свечами шкала. За границей загруженных данных оставляем пробел.
     const t0 = viewRef.current?.t0 ?? data.from;
     const t1 = viewRef.current?.t1 ?? data.to;
     const viewingUnpaginatedHistory = t0 < data.from;
-    const d = viewingUnpaginatedHistory ? null : data.delta;
-    drawDeltaCvdChart(ctx, {
-      W, H, t0, t1,
-      times: d?.times ?? [],
-      delta: d?.delta ?? [],
-      cvd: d?.cvd ?? null,
-      emptyText: viewingUnpaginatedHistory ? t("of.noDeltaHistory") : t("of.noDelta"),
-    });
-  }, [data, t, viewRef]);
-
-  useEffect(() => {
-    draw();
-    drawDelta();
-    const onResize = () => { draw(); drawDelta(); };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [draw, drawDelta]);
+    const empty = needsDepth(indicator)
+      ? feed.error ? t(feed.error) : !panel ? t("common.loading") : indicator === "tradeDelta" ? l.noTradeDelta : l.missing
+      : t(viewingUnpaginatedHistory ? "of.noDeltaHistory" : "of.noDelta");
+    ctx.save();
+    paintStudy(ctx, study, theme, W, H, t0, t1, hoverRef.current?.mx, empty);
+    ctx.restore();
+  }, [data, study, theme, indicator, feed.error, panel, t, l, viewRef, hoverRef]);
 
   const redrawAll = useCallback(() => {
     draw();
@@ -1365,28 +1289,50 @@ export default function OrderflowPage() {
   const lastResetKeyRef = useRef<string>("");
   useEffect(() => {
     if (!data) return;
-    const key = `${data.symbol}|${data.exchange}|${data.range}`;
-    if (key === lastResetKeyRef.current) return;
-    lastResetKeyRef.current = key;
+    if (marketKey === lastResetKeyRef.current) return;
+    lastResetKeyRef.current = marketKey;
     viewRef.current = null;
+    hoverRef.current = null;
+    setDrawingPoints([]);
+    setSelectedDrawingId(null);
+    setShowDrawingEditor(false);
+    setCanUndoMove(false);
+    lastMovedDrawingRef.current = null;
     historyRef.current = [];
     historySegmentsRef.current = [];
     segOffscreenRef.current = { sig: "", map: new Map() };
     hasMoreHistoryRef.current = true;
     earliestFetchedRef.current = null;
     setHistoryVersion((v) => v + 1);
-    redrawAllRef.current();
-  }, [data, viewRef, redrawAllRef]);
+    setLoadingHistory(false);
+  }, [data, marketKey, viewRef, hoverRef]);
 
-  // Принудительный перерисовка при изменении рисунков (saveDrawing асинхронный,
-  // и может не успеть к моменту вызова draw() из эффекта выше)
+  // Slider edits affect only the main chart. Resizing and panning still redraw both.
+  useEffect(draw, [draw]);
+  useEffect(drawDelta, [drawDelta]);
+  const hasChart = !featureBlocked && !!(data?.candles?.length || data?.heatmap);
   useEffect(() => {
-    redrawAll();
-  }, [drawings, redrawAll]);
-
+    if (!hasChart) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onResize = () => redrawAllRef.current();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    }
+    const observer = new ResizeObserver(onResize);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [hasChart, marketKey]);
 
   const hm = data?.heatmap ?? null;
   const SELECT = "input-base text-sm py-1.5 cursor-pointer";
+  const threshold = metaMinCoins[`${symbol.toUpperCase()}|${exchange.endsWith("-futures") ? "futures" : "spot"}`] ?? bigLimitFor(symbol);
+  const base = baseAsset(symbol);
+  const last = data?.candles?.at(-1);
+  const move = last && last.o > 0 ? 100 * (last.c - last.o) / last.o : null;
+  const filters = fsActive ? fullSettings : prefs.filters;
+  const toggleFull = () => { setFullSettings(false); fsToggle(); };
 
   if (featureBlocked) {
     return (
@@ -1405,16 +1351,11 @@ export default function OrderflowPage() {
   }
 
   return (
-    <div className="px-6 py-5 w-full">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div>
-          <h1 className="text-xl font-semibold flex items-center gap-2">
-            <Layers size={20} className="text-accent" />
-            {t("of.title")}
-          </h1>
-          <p className="text-sm text-muted">{t("of.subtitle")}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+    <div className={styles.page} data-palette={theme}>
+      <div ref={fsRef} className={clsx(styles.workspace, fsActive && styles.full)}>
+        <header className={styles.header}>
+          <h1 title={t("of.subtitle")}><Layers size={20} />{t("of.title")}</h1>
+          <div className={styles.selects}>
           <Select className={SELECT} value={symbol} onChange={(e) => setSymbol(e.target.value)} title={t("of.hintSymbol")}>
             {metaSymbols.map((s) => <option key={s} value={s}>{s}</option>)}
           </Select>
@@ -1429,131 +1370,48 @@ export default function OrderflowPage() {
           >
             {RANGES.map((r) => <option key={r} value={r}>{r}</option>)}
           </Select>
-          <button
-            onClick={() => setShowLiq((v) => !v)}
-            className={`inline-flex items-center gap-1.5 input-base py-1.5 text-sm transition ${showLiq ? "text-accent border-accent/40" : "text-muted hover:border-border-strong"}`}
-          >
-            <span className={`h-3 w-3 rounded-sm border ${showLiq ? "bg-accent border-accent" : "border-border-strong"}`} />
-            {t("of.showLiq")}
-            <span title={t("of.hintShowLiq")} className="inline-flex cursor-help">
-              <HelpCircle size={12} className="text-faint shrink-0" />
-            </span>
+            <button type="button" className={styles.icon} onClick={() => { setRefreshing(true); void load(); }} title={t("of.hintRefresh")} aria-label={t("of.hintRefresh")} disabled={loading}>
+              <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+            </button>
+          </div>
+          <button type="button" className={styles.settings} aria-label={l.filters} aria-expanded={filters}
+            onClick={() => fsActive ? setFullSettings(!filters) : change({filters: !filters})}>
+            <SlidersHorizontal size={15}/><span>{l.filters}</span><ChevronDown size={13}/>
           </button>
-          <button
-            onClick={() => setClusters((v) => !v)}
-            className={`inline-flex items-center gap-1.5 input-base py-1.5 text-sm transition ${clusters ? "text-accent border-accent/40" : "text-muted hover:border-border-strong"}`}
-          >
-            <span className={`h-3 w-3 rounded-sm border ${clusters ? "bg-accent border-accent" : "border-border-strong"}`} />
-            {t("of.clusters")}
-            <span title={t("of.hintClusters")} className="inline-flex cursor-help">
-              <HelpCircle size={12} className="text-faint shrink-0" />
-            </span>
-          </button>
-          <button
-            onClick={() => setShowDivergence((v) => !v)}
-            className={`inline-flex items-center gap-1.5 input-base py-1.5 text-sm transition ${showDivergence ? "text-accent border-accent/40" : "text-muted hover:border-border-strong"}`}
-            title={t("of.hintDivergence") || "Divergence Scanner — show/hide price vs delta divergence markers"}
-          >
-            <span className={`h-3 w-3 rounded-sm border ${showDivergence ? "bg-accent border-accent" : "border-border-strong"}`} />
-            {t("of.divergence")}
-            <span title={t("of.hintDivergence") || "Divergence Scanner — detects discrepancies between price movement and delta/CVD"} className="inline-flex cursor-help">
-              <HelpCircle size={12} className="text-faint shrink-0" />
-            </span>
-          </button>
-          <button
-            onClick={() => setShowVpOverlay((v) => !v)}
-            className={`inline-flex items-center gap-1.5 input-base py-1.5 text-sm transition ${showVpOverlay ? "text-accent border-accent/40" : "text-muted hover:border-border-strong"}`}
-            title={t("of.hintVpOverlay")}
-          >
-            <span className={`h-3 w-3 rounded-sm border ${showVpOverlay ? "bg-accent border-accent" : "border-border-strong"}`} />
-            {t("of.vpOverlay")}
-            <span title={t("of.hintVpOverlay")} className="inline-flex cursor-help">
-              <HelpCircle size={12} className="text-faint shrink-0" />
-            </span>
-          </button>
-          <button
-            onClick={() => setShowAbsorption((v) => !v)}
-            className={`inline-flex items-center gap-1.5 input-base py-1.5 text-sm transition ${showAbsorption ? "text-accent border-accent/40" : "text-muted hover:border-border-strong"}`}
-            title={t("of.hintAbsorption") || "Absorption Pattern Detector — narrow range + high volume + near-zero delta"}
-          >
-            <span className={`h-3 w-3 rounded-sm border ${showAbsorption ? "bg-accent border-accent" : "border-border-strong"}`} />
-            {t("of.absorption")}
-            <span title={t("of.hintAbsorption") || "Absorption — detects accumulation/distribution patterns"} className="inline-flex cursor-help">
-              <HelpCircle size={12} className="text-faint shrink-0" />
-            </span>
-          </button>
-          {/* Индикатора LIVE здесь нет намеренно. Тумблер убрали раньше —
-              обновление идёт всегда, — но на его месте осталась «лампочка» в
-              том же классе input-base, что и соседние кнопки: она выглядела
-              кнопкой, хотя ничего не делала. И ничего не показывала: зелёная и
-              пульсирующая независимо от того, идёт опрос или нет (вкладка
-              скрыта, запрос упал — вид тот же). На форексе и карте ликвидаций
-              такого элемента и не было. */}
-          <button
-            onClick={load}
-            className="inline-flex items-center gap-1.5 input-base py-1.5 hover:border-border-strong transition"
-            title={t("of.hintRefresh")}
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          </button>
+        </header>
+        {filters && <MapControls prefs={prefs} change={change} market={market} depthAllowed={depthAllowed} supported={!!interval}
+          minPct={minPct} brightness={brightness} setMinPct={setMinPct} setBrightness={setBrightness}
+          layers={[
+            ["of.showLiq", "of.hintShowLiq", showLiq, setShowLiq],
+            ["of.clusters", "of.hintClusters", clusters, setClusters],
+            access?.divergenceScanner && ["of.divergence", "of.hintDivergence", showDivergence, setShowDivergence],
+            access?.volumeProfile && ["of.vpOverlay", "of.hintVpOverlay", showVpOverlay, setShowVpOverlay],
+            ["of.absorption", "of.hintAbsorption", showAbsorption, setShowAbsorption],
+          ]}/>}
+        {!loadingMarket && error && <div role="alert" className="p-3 text-sm text-loss">{error}</div>}
+        <div className={styles.summary} data-zones={!!interval && prefs.depth.visible}>
+          {market && <span aria-hidden className={styles.coin} data-asset={base}>{base === "ETH" ? "Ξ" : "₿"}</span>}
+          <strong>{symbol}</strong><span className={styles.timeframe}>{range}</span>
+          <ZoneSummary key={hasChart ? marketKey : "empty"} ref={zoneReadout} locale={locale} regions={regions}>
+            <span className={styles.venue}>{market ? "Binance " + (exchange.endsWith("spot") ? l.spot : l.futures) : exchange}</span>
+            {!loadingMarket && last && <b className="font-mono text-fg">{last.c.toLocaleString(locale,{maximumSignificantDigits:9})}</b>}
+            {!loadingMarket && move !== null && <span className={clsx(styles.move, move >= 0 ? "text-profit" : "text-loss")} title={l.candle}>
+              {move.toLocaleString(locale,{maximumFractionDigits:2,signDisplay:"exceptZero"})}%
+            </span>}
+            <span className="flex-1" />
+            {showLiq && threshold > 0 && <span className={styles.limit} title={t("of.onlyBigLimits", {n:threshold,coin:base})}>
+              {l.limits} {threshold.toLocaleString(locale)} {base}
+            </span>}
+          </ZoneSummary>
+          <FullscreenButton active={fsActive} onToggle={toggleFull}/>
         </div>
-      </div>
-
-      {/* Слайдеры фильтрации */}
-      <div className="flex flex-wrap items-center gap-6 mb-3 text-xs text-muted">
-        <label className="flex items-center gap-2" title={t("of.hintMinSize")}>
-          <span className="min-w-28 inline-flex items-center gap-1 whitespace-nowrap">
-            {t("of.filterThreshold")}: {minPct}%
-            <HelpCircle size={12} className="text-faint shrink-0" />
-          </span>
-          <input type="range" min={0} max={100} value={minPct} onChange={(e) => setMinPct(Number(e.target.value))} className="accent-accent w-40" />
-        </label>
-        <label className="flex items-center gap-2" title={t("of.hintBrightness")}>
-          <span className="min-w-28 inline-flex items-center gap-1 whitespace-nowrap">
-            {t("of.filterBrightness")}: {brightness}%
-            <HelpCircle size={12} className="text-faint shrink-0" />
-          </span>
-          <input type="range" min={0} max={100} value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} className="accent-accent w-40" />
-        </label>
-        {(() => {
-          const thr =
-            metaMinCoins[`${symbol.toUpperCase()}|${exchange.endsWith("-futures") ? "futures" : "spot"}`] ??
-            bigLimitFor(symbol);
-          if (thr === 0) return null;
-          return (
-            <span className="text-faint/80 inline-flex items-center gap-1.5">
-              <Filter size={12} className="shrink-0" />
-              {t("of.onlyBigLimits", { n: thr.toLocaleString("en-US"), coin: baseAsset(symbol) })}
-            </span>
-          );
-        })()}
-      </div>
-
-      {error && <div className="card p-4 text-sm text-loss border-loss/30 mb-5">{error}</div>}
-
-      {/* Пока грузятся свечи — спиннер, а не текст: раньше на их место сразу
-          вставало «Данных пока нет», и первые секунды страница уверенно
-          сообщала, что данных нет, хотя они ехали. Надпись остаётся только для
-          случая, когда загрузка закончилась и рисовать действительно нечего. */}
-      {loading && !data?.candles?.length ? (
-        <BtcSpinner label={t("common.loading")} />
-      ) : !data?.candles?.length && !hm ? (
-        <div className="card p-10 text-center text-muted">{t("of.empty")}</div>
-      ) : (
-        <>
-          <div
-            ref={fsRef}
-            // relative и fixed вместе оставлять нельзя: .relative в CSS
-            // Tailwind идёт после .fixed и выигрывает — разворот оверлеем
-            // (когда нативный Fullscreen API недоступен) складывал карточку
-            // в полоску. Позиционированным предком для панелей внутри
-            // одинаково служит и fixed.
-            className={clsx(
-              "card p-2",
-              fsActive ? "fixed inset-0 z-50 flex flex-col rounded-none" : "relative",
-            )}
-            style={{ background: "var(--color-bg)" }}
-          >
+        {loadingMarket || (loading && !data?.candles?.length) ? (
+          <BtcSpinner label={t("common.loading")} />
+        ) : !data?.candles?.length && !hm ? (
+          <div className="p-10 text-center text-muted">{t("of.empty")}</div>
+        ) : (
+          <>
+            <div className={styles.chart}>
             {showDrawingEditor && selectedDrawingId && (() => {
               const d = drawings.find(dd => dd.id === selectedDrawingId);
               if (!d) return null;
@@ -1562,74 +1420,75 @@ export default function OrderflowPage() {
                   drawing={d}
                   apiBase="/api/orderflow/drawings"
                   onPatched={(id, p) => setDrawings(prev => prev.map(dd => dd.id === id ? { ...dd, ...p } : dd))}
-                  // eslint-disable-next-line react-hooks/refs -- вызывается по клику, не в рендере
                   onDelete={(id) => void deleteDrawingById(id)}
                   onClose={() => { setSelectedDrawingId(null); setShowDrawingEditor(false); }}
                 />
               );
             })()}
-            <div className={clsx("flex gap-2", fsActive ? "flex-1 min-h-0 items-stretch" : "items-start")}>
-              {/* Таймфреймы отдаём панели только в фуллскрине: в обычном режиме
-                  над графиком виден селект в шапке, дублировать его незачем. */}
-              <DrawingToolbar activeTool={activeTool} onSelectTool={setActiveTool} magnet={magnet} onToggleMagnet={() => setMagnet(v => !v)} showDrawings={showDrawings} onToggleShowDrawings={() => setShowDrawings(v => !v)} locked={drawingsLocked} onToggleLocked={() => setDrawingsLocked(v => !v)} canUndoMove={canUndoMove} onUndoMove={handleUndoMove} timeframes={fsActive ? RANGES : undefined} activeTimeframe={range} onSelectTimeframe={setRange} />
-              <div className="flex-1 min-w-0 relative">
-                <FullscreenButton
-                  active={fsActive}
-                  onToggle={fsToggle}
-                  className="absolute top-1 right-1 z-10"
-                />
-                      <canvas
-                  ref={canvasRef}
-                  className={clsx("w-full", fsActive && "h-full")}
-                  style={fsActive ? undefined : { height: "min(72vh, 720px)" }}
-                  onMouseMove={onMove}
+              <DrawingToolbar activeTool={activeTool} onSelectTool={setActiveTool} magnet={magnet} onToggleMagnet={() => setMagnet(v => !v)} showDrawings={showDrawings} onToggleShowDrawings={() => setShowDrawings(v => !v)} locked={drawingsLocked} onToggleLocked={() => setDrawingsLocked(v => !v)} canUndoMove={canUndoMove} onUndoMove={handleUndoMove} />
+              <div className={styles.plot}>
+                <canvas
+                  ref={canvasRef} aria-label={symbol + " · " + exchange + " · " + range}
+                  className="w-full h-full absolute inset-0"
+                  onMouseMove={e => {
+                    onMove(e);
+                    const start = dragRef.current;
+                    const point = hoverRef.current;
+                    if (start && point && Math.hypot(point.mx - start.mx, point.my - start.my) > 3) {
+                      skipZoneClick.current = true;
+                    }
+                  }}
                   onMouseLeave={onLeave}
-                  onMouseDown={onDown}
-                  onMouseUp={onUp}
-                  onDoubleClick={onDouble}
+                  onMouseDown={e => {
+                    onDown(e);
+                    const drag = dragRef.current;
+                    skipZoneClick.current = !drag || drag.mode !== "pan" || !!drag.drawingId || !!activeTool;
+                  }}
+                  onMouseUp={onUp} onDoubleClick={onDouble}
+                  onClick={e => {
+                    if (skipZoneClick.current || activeTool || !regions.length) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    draw({ mx: e.clientX - rect.left, my: e.clientY - rect.top });
+                  }}
                 />
-                {loadingHistory && (
-                  <div className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-background/80 px-2 py-1 text-xs text-muted-foreground">
-                    <RefreshCw className="h-3 w-3 animate-spin" />
-                    {t("of.loadingHistory")}
-                  </div>
-                )}
-                {/* Свечи уже нарисованы, карта лимиток ещё считается — иначе
-                    пустой фон читался бы как «лимиток за это окно нет». */}
-                {overlaysLoading && !loadingHistory && (
-                  <div className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-background/80 px-2 py-1 text-xs text-muted-foreground">
-                    <RefreshCw className="h-3 w-3 animate-spin" />
-                    {t("of.loadingOverlays")}
-                  </div>
-                )}
+                {(loadingHistory || overlaysLoading) && <div className={styles.loading}>
+                  <RefreshCw size={13} className="animate-spin"/>
+                  {t(loadingHistory ? "of.loadingHistory" : "of.loadingOverlays")}
+                </div>}
+                <div className={styles.zoom}>
+                  <button type="button" onClick={() => zoomTime(1.25)} title={l.zoomOut} aria-label={l.zoomOut}><Minus size={15}/></button>
+                  <button type="button" onClick={() => zoomTime(.8)} title={l.zoomIn} aria-label={l.zoomIn}><Plus size={15}/></button>
+                  <button type="button" onClick={onDouble} title={l.resetView} aria-label={l.resetView}><RotateCcw size={14}/></button>
+                </div>
               </div>
             </div>
-            <div className="mt-1 border-t border-border/40 pt-1">
-              <div className="text-xs font-medium text-muted px-1 inline-flex items-center gap-1.5">
-                {t("of.deltaCvdTitle")}
-                <span title={t("of.hintDeltaCvd")} className="inline-flex cursor-help">
-                  <HelpCircle size={12} className="text-faint shrink-0" />
-                </span>
-              </div>
-              <canvas ref={deltaRef} className="w-full" style={{ height: 110 }} />
+            <div className={styles.study}>
+              <canvas ref={deltaRef} className="w-full h-full" aria-label={indicator === "cvd" ? "Δ / CVD" : indicator === "one" ? l.depth + " 1%" : indicator === "eight" ? l.depth + " 8%" : l[indicator]}/>
             </div>
-          </div>
-          <div className="mt-1 text-[11px] text-faint">{t("of.zoomHint")}</div>
-
-          <div className="mt-3">
-            <VolumeProfile data={vpData} loading={vpLoading} error={vpError} />
-          </div>
-
-          <ImbalanceHeatmap data={imbalanceData} loading={imbalanceLoading} error={imbalanceError} />
-
-          <div className="mt-3">
-            <DivergenceHistory signals={divergenceSignals} loading={divLoading} error={divError} />
-          </div>
-
-          <div className="mt-3">
-            <AbsorptionPanel signals={absorptionSignals} loading={absorptionLoading} error={absorptionError} />
-          </div>
-
+            <MapTabs prefs={prefs} active={indicator} change={change} available={tabs}/>
+            <div className={styles.legend}>
+              <span><i className="bg-profit"/>{l.bid}</span>
+              <span><i className="bg-loss"/>{l.ask}</span>
+              {interval && prefs.depth.visible && <span className={styles.zone} title={l.desc}>|Z| ≥ {formatThreshold(prefs.depth.threshold, locale)}</span>}
+              {showAbsorption && <span><i className="bg-warn"/>{t("of.absorptionLabel")}</span>}
+              {showLiq && hm && <span title={t("of.legendWalls") + " " + l.walls}>{t("of.maxWall")} {fmtVal(hm?.maxVal ?? 0)} {base}</span>}
+              {depthStatus && <span role="status">{depthStatus}</span>}
+              <span className="ml-auto" title={t("of.zoomHint")}>{l.live} {fmtTime(data!.to, timezone)}</span>
+            </div>
+          </>
+        )}
+      </div>
+      {!fsActive && !loadingMarket && !!data && <>
+        <div className={styles.details}>
+          {details.map(key => <button key={key} type="button" aria-expanded={openDetail === key} onClick={() => setDetail(openDetail === key ? null : key)}>
+            {t("of."+key)}<ChevronDown size={13}/>
+          </button>)}
+        </div>
+        {openDetail === "volumeProfile" && <VolumeProfile data={vp.data?.volumeProfile ?? null} loading={vp.loading} error={vp.error}/>}
+        {openDetail === "imbalanceTitle" && <ImbalanceHeatmap data={imbalance.data?.imbalance ?? null} loading={imbalance.loading} error={imbalance.error}/>}
+        {openDetail === "divergenceTitle" && <DivergenceHistory signals={divergenceSignals} loading={divergence.loading} error={divergence.error}/>}
+        {openDetail === "absorptionTitle" && <AbsorptionPanel signals={absorptionSignals} loading={absorption.loading} error={absorption.error}/>}
+        {openDetail === "bigTrades" && (
           <div className="card p-3 mt-3">
             <div className="text-xs font-medium text-muted inline-flex items-center gap-1.5">
               {t("of.bigTrades")}
@@ -1685,7 +1544,7 @@ export default function OrderflowPage() {
                         <td className={`py-0.5 pr-3 ${b.side === "buy" ? "text-profit" : "text-loss"}`}>
                           {b.side === "buy" ? "▲ " : "▼ "}{b.side === "buy" ? t("of.sideBuy") : t("of.sideSell")}
                         </td>
-                        <td className="text-fg py-0.5 pr-3 text-right">{fmtP(b.price)}</td>
+                        <td className="text-fg py-0.5 pr-3 text-right">{marketPrice(b.price)}</td>
                         <td className="text-fg py-0.5 pr-3 text-right">{b.qty.toFixed(3)}</td>
                         <td className="text-faint py-0.5 text-right">{fmtVal(b.qty * b.price)}</td>
                       </tr>
@@ -1695,22 +1554,8 @@ export default function OrderflowPage() {
               </div>
             )}
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-faint">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2 w-4 rounded-sm" style={{ background: "linear-gradient(90deg,rgba(200,200,210,0.1),rgba(235,235,245,0.95))" }} />
-              {t("of.legendWalls")}
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-2 w-2 rounded-sm bg-profit" /> /
-              <span className="inline-block h-2 w-2 rounded-sm bg-loss" />
-              {t("of.legendCandles")}
-            </span>
-            <span>{t("of.maxWall")}: {fmtVal(hm?.maxVal ?? 0)}</span>
-            <span className="text-faint/70">{t("of.zoomHint")}</span>
-          </div>
-
-        </>
-      )}
+        )}
+      </>}
     </div>
   );
 }

@@ -146,10 +146,10 @@ export default function AdminCollector() {
   // подписи «обновлено N секунд назад» и сменится первым же ответом.
   // eslint-disable-next-line react-hooks/purity -- fallback until data arrives
   const now = data ? Date.parse(data.now) : Date.now();
-  const collectorFeeds = data?.collector.data?.feeds ?? [];
+  const collectorFeeds = data?.collector.data?.feeds;
   const cFeedMap = useMemo(() => {
     const m = new Map<string, CollectorFeed>();
-    for (const f of collectorFeeds) m.set(`${f.symbol}|${f.exchange}`, f);
+    for (const f of collectorFeeds ?? []) m.set(`${f.symbol}|${f.exchange}`, f);
     return m;
   }, [collectorFeeds]);
 
@@ -352,11 +352,13 @@ export default function AdminCollector() {
             {data!.tableStats.map((ts) => {
               const fresh = agoLabel(ts.last_t, now, t);
               const label =
-                ts.tbl === "ObTrade"
-                  ? t("admin.collector.delta")
-                  : ts.tbl === "ObFootprint"
-                    ? t("admin.collector.footprint")
-                    : t("admin.collector.big");
+                ts.tbl === "ObDepthMinute"
+                  ? t("admin.collector.depthMinute")
+                  : ts.tbl === "ObTrade"
+                    ? t("admin.collector.delta")
+                    : ts.tbl === "ObFootprint"
+                      ? t("admin.collector.footprint")
+                      : t("admin.collector.big");
               return (
                 <div key={ts.tbl} className="flex items-center justify-between text-sm">
                   <span className="text-muted">{label}</span>

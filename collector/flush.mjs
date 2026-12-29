@@ -7,6 +7,34 @@
 /** Сколько раз пробуем записать бакет, прежде чем сдаться. */
 export const FLUSH_MAX_ATTEMPTS = 5;
 
+// Каждый раз привязываемся к часам, иначе пауза процесса сдвигает все
+// последующие записи за момент, когда скринер читает закрытую минуту.
+export function startMinuteFlush(write) {
+  const minute = 60_000;
+  const nextAfter = (ms) => Math.floor((ms - 1_000) / minute) * minute + minute + 1_000;
+  let stopped = false;
+  let timer;
+  function schedule(at) {
+    timer = setTimeout(async () => {
+      const now = new Date();
+      try {
+        await write(now);
+      } catch (error) {
+        console.error("[rollup-beat] ошибка:", error.message);
+      } finally {
+        // Если запись заняла больше минуты, сразу забираем все закрытые
+        // бакеты одним вызовом. Параллельных инкрементальных upsert нет.
+        if (!stopped) schedule(nextAfter(+now));
+      }
+    }, Math.max(0, at - Date.now()));
+  }
+  schedule(nextAfter(Date.now()));
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
 /**
  * Сбросить один накопленный бакет и убрать его из памяти — ТОЛЬКО после
  * успешной записи.

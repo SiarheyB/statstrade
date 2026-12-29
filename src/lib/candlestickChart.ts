@@ -174,8 +174,8 @@ export function makeTimeProjection(axis: TimeAxis, t0: number, t1: number, plotX
   };
 }
 
-export function computePlotLayout(W: number, H: number, padBottom = PADB): PlotLayout {
-  const plotX = PADL + PRICE_AXIS_W;
+export function computePlotLayout(W: number, H: number, padBottom = PADB, profileWidth = PRICE_AXIS_W): PlotLayout {
+  const plotX = PADL + profileWidth;
   const plotW = W - plotX - PADR;
   const plotH = H - padBottom;
   return { plotX, plotW, plotH, W, H };
@@ -370,14 +370,7 @@ export function drawCandlesticks(
   plotX: number,
   plotW: number,
   xspan: number,
-  // up/down — необязательное переопределение цветов свечей: игровой
-  // терминал (src/components/game/PriceChart.tsx) красит их по купленной в
-  // магазине теме. Без них — те же CHART_COLORS, что и на всех остальных
-  // графиках проекта, поэтому вызывающий код форекса/ордерфлоу не меняется.
-  // bodyWidth — явная ширина тела свечи в пикселях. Нужна графикам, у
-  // которых ось X идёт НЕ по календарному времени, а по номерам свечей
-  // (игровой терминал: там ночи и выходные на оси места не занимают, и
-  // вывести ширину из stepMs/xspan нельзя).
+  // up/down переопределяют цвета свечей, bodyWidth — ширину тела в пикселях.
   // stepMs — явный шаг таймфрейма. По умолчанию выводится из первых двух
   // свечей, но у рядов С ПРОПУСКАМИ (расписание торгов: ночи и выходные) это
   // неверно — первые две свечи могут стоять через восемнадцать часов, и центр
@@ -476,29 +469,32 @@ export function drawLastPriceTag(
   price: number,
   yp: number,
   layout: PlotLayout,
+  color = CHART_COLORS.accent,
+  label?: string,
 ) {
   const { plotX, plotW, plotH } = layout;
   if (yp < 0 || yp > plotH) return;
-  ctx.strokeStyle = CHART_COLORS.accent;
+  ctx.strokeStyle = color;
   ctx.setLineDash([4, 3]);
   ctx.beginPath();
   ctx.moveTo(plotX, yp);
   ctx.lineTo(plotX + plotW, yp);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = CHART_COLORS.accent;
+  ctx.fillStyle = color;
   ctx.fillRect(plotX + plotW, yp - 7, PADR, 14);
-  ctx.fillStyle = "#08080d";
-  ctx.fillText(fmtPriceLabel(price), plotX + plotW + 5, yp + 3);
+  ctx.fillStyle = isDarkColor(color) ? "#ffffff" : "#0a0b10";
+  if (label) ctx.fillText(label, plotX + plotW + 5, yp + 3, PADR - 8);
+  else ctx.fillText(fmtPriceLabel(price), plotX + plotW + 5, yp + 3);
 }
 
 /** Price tag on the right axis that follows the crosshair. */
-export function drawPriceCrosshairTag(ctx: CanvasRenderingContext2D, priceH: number, cy: number, layout: PlotLayout) {
+export function drawPriceCrosshairTag(ctx: CanvasRenderingContext2D, priceH: number, cy: number, layout: PlotLayout, label = fmtPriceLabel(priceH)) {
   const { plotX, plotW } = layout;
   ctx.fillStyle = CHART_COLORS.accent;
   ctx.fillRect(plotX + plotW, cy - 7, PADR, 14);
-  ctx.fillStyle = "#08080d";
-  ctx.fillText(fmtPriceLabel(priceH), plotX + plotW + 5, cy + 3);
+  ctx.fillStyle = CHART_COLORS.bg;
+  ctx.fillText(label, plotX + plotW + 5, cy + 3, PADR - 8);
 }
 
 /** Time tag on the bottom axis that follows the crosshair. */
@@ -512,11 +508,11 @@ export function drawPriceCrosshairTag(ctx: CanvasRenderingContext2D, priceH: num
  *
  * Формат отдан Intl: порядок частей и сокращения месяцев в русском и
  * английском разные, руками это не собрать. Сдвиг в таймзону пользователя
- * делается ДО форматирования (shiftedMs), а сам Intl считает в UTC — иначе
- * сдвиг применился бы дважды.
+ * для фиксированной зоны делается ДО форматирования (shiftedMs).
+ * В режиме «Авто» Intl использует время устройства, как и сетка графика.
  */
 export function fmtCrosshairLabel(ms: number, tz: TimezoneId, locale: string): string {
-  const { ms: shifted } = shiftedMs(ms, tz);
+  const { ms: shifted, useUtc } = shiftedMs(ms, tz);
   return new Intl.DateTimeFormat(locale, {
     weekday: "short",
     day: "numeric",
@@ -525,7 +521,7 @@ export function fmtCrosshairLabel(ms: number, tz: TimezoneId, locale: string): s
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
-    timeZone: "UTC",
+    timeZone: useUtc ? "UTC" : undefined,
   }).format(new Date(shifted));
 }
 
@@ -637,7 +633,7 @@ export function drawTimeCrosshairTag(ctx: CanvasRenderingContext2D, label: strin
   const timeBoxX = Math.min(plotX + plotW - timeBoxW / 2, Math.max(plotX + timeBoxW / 2, cx));
   ctx.fillStyle = CHART_COLORS.accent;
   ctx.fillRect(timeBoxX - timeBoxW / 2, plotH, timeBoxW, PADB - 1);
-  ctx.fillStyle = "#08080d";
+  ctx.fillStyle = CHART_COLORS.bg;
   ctx.fillText(label, timeBoxX, H - 6);
   ctx.textAlign = "left";
 }
@@ -657,19 +653,22 @@ export function drawTooltipBox(
   ctx.font = `${tipPx}px ui-sans-serif, system-ui`;
   let textW = 0;
   for (const ln of lines) textW = Math.max(textW, ctx.measureText(ln).width);
-  const boxW = Math.ceil(textW) + padX * 2;
+  const boxW = Math.min(layout.W, Math.ceil(textW) + padX * 2);
   const boxH = padY * 2 + lines.length * lineH;
   let bx = cx + 16;
   let by = cy + 16;
   if (bx + boxW > layout.plotX + layout.plotW) bx = cx - boxW - 16;
   if (by + boxH > layout.plotH) by = cy - boxH - 16;
+  // Neither side of the cursor may fit a long tooltip on a narrow chart.
+  bx = Math.max(0, Math.min(bx, layout.W - boxW));
+  by = Math.max(0, Math.min(by, layout.H - boxH));
   ctx.fillStyle = CHART_COLORS.tooltipBg;
   ctx.strokeStyle = CHART_COLORS.tooltipBorder;
   ctx.fillRect(bx, by, boxW, boxH);
   ctx.strokeRect(bx, by, boxW, boxH);
   ctx.textBaseline = "middle";
   ctx.fillStyle = CHART_COLORS.tooltipText;
-  lines.forEach((ln, i) => ctx.fillText(ln, bx + padX, by + padY + lineH / 2 + i * lineH));
+  lines.forEach((ln, i) => ctx.fillText(ln, bx + padX, by + padY + lineH / 2 + i * lineH, boxW - 2 * padX));
   ctx.textBaseline = "alphabetic";
 }
 

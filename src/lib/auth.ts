@@ -4,19 +4,11 @@
 import bcrypt from "bcrypt";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
 import { prisma } from "./db";
+import { COOKIE_NAME, LOGGED_OUT, SESSION_MAX_AGE_SECONDS, sessionOptions } from "./sessionCookies";
 
-const COOKIE_NAME = "ts_session";
 const PENDING_COOKIE = "ts_2fa_pending";
-// Таймаут по неактивности, а не жёсткий лимит с момента входа: срок жизни
-// самого JWT — 5 часов, но middleware.ts перевыпускает cookie с новым exp на
-// каждом аутентифицированном запросе ("скользящее окно") — активный
-// пользователь не разлогинивается, а бездействующий 5+ часов — да.
-// ВАЖНО: то же значение задано в middleware.ts (SESSION_MAX_AGE_SECONDS) —
-// middleware не может импортировать этот модуль (тянет bcrypt, нативный
-// аддон, несовместим с edge-рантаймом), значения приходится держать в синхроне
-// вручную при изменении.
-const MAX_AGE_SECONDS = 60 * 60 * 5; // 5 hours
 const PENDING_MAX_AGE = 60 * 10; // 10 minutes to enter the 2FA code
 
 export type SessionPayload = {
@@ -55,6 +47,7 @@ export async function verifyPassword(
 // пока у юзера tokenVersion=0.
 const VERSION_CACHE_MS = 60_000;
 const versionCache = new Map<string, { v: number; at: number }>();
+const versionLoads = new Map<string, Promise<number>>();
 
 // -1 — служебное значение "пользователь не найден" (удалён из БД). Реальный
 // tokenVersion всегда >= 0, так что -1 никогда не совпадёт ни с одним валидным
@@ -69,19 +62,32 @@ async function currentTokenVersion(userId: string): Promise<number> {
   const hit = versionCache.get(userId);
   const now = Date.now();
   if (hit && now - hit.at < VERSION_CACHE_MS) return hit.v;
-  const row = await prisma.user.findUnique({
+  const pending = versionLoads.get(userId);
+  if (pending) return pending;
+  const load = prisma.user.findUnique({
     where: { id: userId },
     select: { tokenVersion: true },
-  });
-  const v = row ? row.tokenVersion : DELETED_USER_VERSION;
-  versionCache.set(userId, { v, at: now });
-  return v;
+  }).then(row => row?.tokenVersion ?? DELETED_USER_VERSION);
+  versionLoads.set(userId, load);
+  try {
+    const v = await load;
+    // Не возвращаем в кэш версию, отозванную, пока БД отвечала.
+    if (versionLoads.get(userId) === load) {
+      versionCache.delete(userId);
+      if (versionCache.size >= 4096) versionCache.delete(versionCache.keys().next().value!);
+      versionCache.set(userId, { v, at: now });
+    }
+    return v;
+  } finally {
+    if (versionLoads.get(userId) === load) versionLoads.delete(userId);
+  }
 }
 
 // Сбросить кэш после инкремента tokenVersion, чтобы отзыв сработал сразу
 // (в этом же процессе), а не через минуту.
 export function invalidateTokenVersionCache(userId: string): void {
   versionCache.delete(userId);
+  versionLoads.delete(userId);
 }
 
 export async function signSession(
@@ -91,7 +97,7 @@ export async function signSession(
   return new SignJWT({ ...payload, demo: payload.demo === true, v: tokenVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime(`${MAX_AGE_SECONDS}s`)
+    .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
     .sign(getSecret());
 }
 
@@ -118,27 +124,25 @@ export async function createSessionCookie(
 ) {
   const token = await signSession(payload, tokenVersion);
   const store = await cookies();
-  store.set(COOKIE_NAME, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: MAX_AGE_SECONDS,
-  });
+  store.delete({ name: LOGGED_OUT, path: "/" });
+  store.set(COOKIE_NAME, token, sessionOptions);
 }
 
-export async function clearSessionCookie() {
-  const store = await cookies();
+export async function clearSessionCookie(response?: NextResponse) {
+  const store = response?.cookies ?? await cookies();
   // path ОБЯЗАТЕЛЕН и должен совпадать с path куки при установке (см. выше):
   // без него браузер удаляет куку по path текущего запроса (для
   // /api/auth/logout это "/api/auth"), а настоящая кука с path "/" остаётся
   // жива — выход с любой страницы, кроме /api/auth/*, молча не разлогинивал.
   store.delete({ name: COOKIE_NAME, path: "/" });
+  store.delete({ name: PENDING_COOKIE, path: "/" });
+  store.set(LOGGED_OUT, "1", sessionOptions);
 }
 
 // Read and verify the current session from cookies. Returns null when missing.
 export async function getSession(): Promise<SessionPayload | null> {
   const store = await cookies();
+  if (store.get(LOGGED_OUT)?.value) return null;
   const token = store.get(COOKIE_NAME)?.value;
   if (!token) return null;
   return verifySession(token);

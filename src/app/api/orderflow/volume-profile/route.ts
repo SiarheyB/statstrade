@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { getAuthUser, unauthorized, badRequest, serverError } from "@/lib/api";
+import { getAuthUser, unauthorized, forbidden, badRequest, serverError } from "@/lib/api";
+import { getFeatureConfig } from "@/lib/featureConfig";
+import { indicatorSettings } from "@/lib/orderflowSettings";
 import { orderflowAccessError } from "@/lib/orderflowAccess";
 import { computeVolumeProfile } from "@/lib/orderflow";
 import { createRouteCache } from "@/lib/routeCache";
@@ -17,8 +19,6 @@ const PERIOD_MS: Record<string, number> = {
   "30d": 2_592_000_000,
 };
 const DEFAULT_PERIOD = "24h";
-const DEFAULT_BINS = 100;
-const DEFAULT_VALUE_AREA_PCT = 0.7;
 
 // Кэш ответа (TTL 12с, как в основном /api/orderflow).
 const TTL_MS = 12000;
@@ -29,6 +29,10 @@ export async function GET(req: Request) {
   if (!user) return unauthorized();
   const denied = await orderflowAccessError();
   if (denied) return denied;
+  const { enabled, ...config } = await getFeatureConfig("volumeProfile");
+  if (!enabled) return forbidden("Профиль объёма отключён администратором.");
+  const schema = indicatorSettings.volumeProfile;
+  const settings = schema.safeParse(config).data ?? schema.parse({});
 
   const url = new URL(req.url);
   const symbol = (url.searchParams.get("symbol") ?? "BTCUSDT").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -49,7 +53,7 @@ export async function GET(req: Request) {
   }
 
   // Валидация bins.
-  let bins = DEFAULT_BINS;
+  let bins = settings.bins;
   if (binsParam) {
     bins = parseInt(binsParam, 10);
     if (Number.isNaN(bins) || bins < 10 || bins > 500) {
@@ -58,7 +62,7 @@ export async function GET(req: Request) {
   }
 
   // Валидация valueAreaPct.
-  let valueAreaPct = DEFAULT_VALUE_AREA_PCT;
+  let valueAreaPct = settings.valueAreaPct;
   if (valueAreaPctParam) {
     valueAreaPct = parseFloat(valueAreaPctParam);
     if (Number.isNaN(valueAreaPct) || valueAreaPct < 0.1 || valueAreaPct > 0.99) {

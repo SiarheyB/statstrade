@@ -232,11 +232,8 @@ function compactNum(n: number): string {
 
 // Распределение P&L по 9 равным корзинам. Перенесено со страницы «Аналитика»
 // без изменений формулы.
-function pnlHistogram(trades: RoundTripTrade[]): HistBin[] {
-  const vals = trades.map((t) => t.netPnl);
+function pnlHistogram(vals: number[], min: number, max: number): HistBin[] {
   if (!vals.length) return [];
-  const min = Math.min(...vals);
-  const max = Math.max(...vals);
   const n = 9;
   const step = (max - min) / n || 1;
   const bins = Array.from({ length: n }, (_, i) => ({ lo: min + i * step, count: 0 }));
@@ -252,37 +249,30 @@ function pnlHistogram(trades: RoundTripTrade[]): HistBin[] {
 }
 
 // Распределение R — по СОХРАНЁННОМУ rr (см. rMultiple выше).
-function rHistogram(trades: RoundTripTrade[]): HistBin[] {
-  const rs = trades.map(rMultiple).filter((r): r is number => r != null);
+function rHistogram(rs: number[]): HistBin[] {
   if (!rs.length) return [];
-  const defs: { label: string; test: (r: number) => boolean; tone: "profit" | "loss" }[] = [
-    { label: "≤ -2R", test: (r) => r <= -2, tone: "loss" },
-    { label: "-2…-1", test: (r) => r > -2 && r < -1, tone: "loss" },
-    { label: "-1…0", test: (r) => r >= -1 && r < 0, tone: "loss" },
-    { label: "0…1", test: (r) => r >= 0 && r < 1, tone: "profit" },
-    { label: "1…2", test: (r) => r >= 1 && r < 2, tone: "profit" },
-    { label: "2…3", test: (r) => r >= 2 && r < 3, tone: "profit" },
-    { label: "≥ 3R", test: (r) => r >= 3, tone: "profit" },
-  ];
-  return defs.map((d) => ({ label: d.label, count: rs.filter(d.test).length, tone: d.tone }));
+  const labels = ["≤ -2R", "-2…-1", "-1…0", "0…1", "1…2", "2…3", "≥ 3R"];
+  const bins: HistBin[] = labels.map((label, i) => ({ label, count: 0, tone: i < 3 ? "loss" : "profit" }));
+  for (const r of rs) {
+    // Только первая граница включается слева (ровно -2R).
+    if (Number.isNaN(r)) continue;
+    const i = r <= -2 ? 0 : r < -1 ? 1 : r < 0 ? 2 : r < 1 ? 3 : r < 2 ? 4 : r < 3 ? 5 : 6;
+    bins[i].count++;
+  }
+  return bins;
 }
 
 function holdHistogram(trades: RoundTripTrade[]): HistBin[] {
   if (!trades.length) return [];
-  const H = 3600_000;
-  const defs: { label: string; test: (ms: number) => boolean }[] = [
-    { label: "< 1h", test: (ms) => ms < H },
-    { label: "1–4h", test: (ms) => ms >= H && ms < 4 * H },
-    { label: "4–12h", test: (ms) => ms >= 4 * H && ms < 12 * H },
-    { label: "12–24h", test: (ms) => ms >= 12 * H && ms < 24 * H },
-    { label: "1–3d", test: (ms) => ms >= 24 * H && ms < 72 * H },
-    { label: "> 3d", test: (ms) => ms >= 72 * H },
-  ];
-  return defs.map((d) => ({
-    label: d.label,
-    count: trades.filter((t) => d.test(t.durationMs)).length,
-    tone: "neutral" as const,
-  }));
+  const labels = ["< 1h", "1–4h", "4–12h", "12–24h", "1–3d", "> 3d"];
+  const bins: HistBin[] = labels.map((label) => ({ label, count: 0, tone: "neutral" }));
+  for (const t of trades) {
+    const h = t.durationMs / 3_600_000;
+    if (Number.isNaN(h)) continue;
+    const i = h < 1 ? 0 : h < 4 ? 1 : h < 12 ? 2 : h < 24 ? 3 : h < 72 ? 4 : 5;
+    bins[i].count++;
+  }
+  return bins;
 }
 
 // «Последние 30 дней против предыдущих 30» — перенесено с дашборда дословно,
@@ -336,18 +326,19 @@ export function computeMetrics(
     (a, b) => a.exitTime.getTime() - b.exitTime.getTime(),
   );
 
-  const wins = sorted.filter((t) => t.result === "win");
-  const losses = sorted.filter((t) => t.result === "loss");
-  const breakevens = sorted.filter((t) => t.result === "breakeven");
-
-  const grossProfit = wins.reduce((a, t) => a + t.netPnl, 0);
-  const grossLoss = Math.abs(losses.reduce((a, t) => a + t.netPnl, 0));
-  const totalNetPnl = sorted.reduce((a, t) => a + t.netPnl, 0);
-  const totalFees = sorted.reduce((a, t) => a + t.fees, 0);
-  const totalVolume = sorted.reduce((a, t) => a + t.entryPrice * t.qty, 0);
-
-  const avgWin = wins.length ? grossProfit / wins.length : 0;
-  const avgLoss = losses.length ? grossLoss / losses.length : 0;
+  // Один проход для сумм и экстремумов. Разворачивание больших массивов
+  // в Math.max(...values) превышает лимит аргументов JS на крупных счетах.
+  const pnls: number[] = [];
+  let bestTrade = sorted[0]?.netPnl ?? 0;
+  let worstTrade = bestTrade;
+  let wins = 0, losses = 0, breakevens = 0;
+  let grossProfit = 0, lossPnl = 0, totalNetPnl = 0, totalFees = 0, totalVolume = 0;
+  let returns = 0, winReturns = 0, lossReturns = 0;
+  let duration = 0, winDuration = 0, lossDuration = 0;
+  let totalPips = 0, pipCount = 0, totalLots = 0, lotCount = 0;
+  let totalSwap = 0, totalCommission = 0;
+  const exchangeByAccount = new Map<string, string>();
+  const scopeAccounts = new Map<string, { accountId: string; exchange: string }>();
 
   // streaks (chronological)
   let largestWinStreak = 0;
@@ -355,12 +346,39 @@ export function computeMetrics(
   let curWin = 0;
   let curLoss = 0;
   for (const t of sorted) {
+    pnls.push(t.netPnl);
+    bestTrade = Math.max(bestTrade, t.netPnl);
+    worstTrade = Math.min(worstTrade, t.netPnl);
+    totalNetPnl += t.netPnl;
+    totalFees += t.fees;
+    totalVolume += t.entryPrice * t.qty;
+    returns += t.returnPct;
+    duration += t.durationMs;
+    if (t.pips != null) { totalPips += t.pips; pipCount++; }
+    if (t.lots != null) { totalLots += t.lots; lotCount++; }
+    totalSwap += t.swap ?? 0;
+    totalCommission += t.commission ?? 0;
+    if (exchangeByAccount.get(t.accountId) !== t.exchange) {
+      exchangeByAccount.set(t.accountId, t.exchange);
+      scopeAccounts.set(`${t.accountId}|${t.exchange}`, { accountId: t.accountId, exchange: t.exchange });
+    }
+
     if (t.result === "win") {
+      wins++;
+      grossProfit += t.netPnl;
+      winReturns += t.returnPct;
+      winDuration += t.durationMs;
       curWin += 1;
       curLoss = 0;
     } else if (t.result === "loss") {
+      losses++;
+      lossPnl += t.netPnl;
+      lossReturns += t.returnPct;
+      lossDuration += t.durationMs;
       curLoss += 1;
       curWin = 0;
+    } else {
+      breakevens++;
     }
     // Безубыток ПРОЗРАЧЕН для серий: он не удлиняет их и не обрывает.
     // Серия отвечает на вопрос «сколько раз подряд рынок дал по рукам», а
@@ -371,6 +389,10 @@ export function computeMetrics(
     largestWinStreak = Math.max(largestWinStreak, curWin);
     largestLossStreak = Math.max(largestLossStreak, curLoss);
   }
+
+  const grossLoss = Math.abs(lossPnl);
+  const avgWin = wins ? grossProfit / wins : 0;
+  const avgLoss = losses ? grossLoss / losses : 0;
 
   // equity curve
   const equityCurve: EquityPoint[] = [];
@@ -437,8 +459,12 @@ const dayMap = new Map<
   const dailyReturns: number[] = [];
   let cum = 0;
   let runningEquity = initialCapital;
+  let bestDayPnl = dayMap.get(dailyKeys[0])?.pnl ?? 0;
+  let worstDayPnl = bestDayPnl;
   for (const key of dailyKeys) {
     const d = dayMap.get(key)!;
+    bestDayPnl = Math.max(bestDayPnl, d.pnl);
+    worstDayPnl = Math.min(worstDayPnl, d.pnl);
     cum += d.pnl;
     daily.push({ date: key, pnl: d.pnl, cumulative: cum, trades: d.trades, winRate: d.decided ? (d.wins / d.decided) * 100 : 0, winR: d.winR, lossR: d.lossR });
     if (runningEquity > 0) dailyReturns.push(d.pnl / runningEquity);
@@ -540,7 +566,6 @@ const dayMap = new Map<
   // счёт тянет вниз. Биржа остаётся второй строкой подписи (`sublabel`).
   // Ключ — accountId, человеческое имя счёта подставляет клиент из
   // `accounts` (в метриках его нет: сделка знает только id).
-  const exchangeByAccount = new Map(sorted.map((t) => [t.accountId, t.exchange]));
   const byAccount = bucketStats(
     sorted,
     (t) => t.accountId,
@@ -582,14 +607,6 @@ const dayMap = new Map<
     (k) => k,
   ).sort((a, b) => b.netPnl - a.netPnl);
 
-  // Forex / imported aggregates (fields are undefined for crypto trades).
-  const pipTrades = sorted.filter((t) => t.pips != null);
-  const totalPips = pipTrades.reduce((a, t) => a + (t.pips ?? 0), 0);
-  const totalSwap = sorted.reduce((a, t) => a + (t.swap ?? 0), 0);
-  const totalCommission = sorted.reduce((a, t) => a + (t.commission ?? 0), 0);
-  const lotTrades = sorted.filter((t) => t.lots != null);
-  const totalLots = lotTrades.reduce((a, t) => a + (t.lots ?? 0), 0);
-
   // derived scalars
   const tradeCount = sorted.length;
   // Безубытки ВНЕ знаменателя: винрейт отвечает на вопрос «из состоявшихся
@@ -597,8 +614,8 @@ const dayMap = new Map<
   // закрыл позицию сам (lib/analytics/breakeven.ts). Считай мы его в
   // знаменателе — дисциплинированный выход бил бы по винрейту так же, как стоп.
   // Сколько их было, видно рядом: счётчик «W / L / BE» на дашборде.
-  const decided = wins.length + losses.length;
-  const winRate = decided > 0 ? (wins.length / decided) * 100 : 0;
+  const decided = wins + losses;
+  const winRate = decided > 0 ? (wins / decided) * 100 : 0;
   const tradingDays = daily.length;
   const winningDays = daily.filter((d) => d.pnl > 0).length;
   const losingDays = daily.filter((d) => d.pnl < 0).length;
@@ -627,29 +644,29 @@ const dayMap = new Map<
     totalVolume,
     avgTradePnl: tradeCount > 0 ? totalNetPnl / tradeCount : 0,
     avgDailyPnl: tradingDays > 0 ? totalNetPnl / tradingDays : 0,
-    medianTrade: median(sorted.map((t) => t.netPnl)),
-    bestTrade: sorted.length ? Math.max(...sorted.map((t) => t.netPnl)) : 0,
-    worstTrade: sorted.length ? Math.min(...sorted.map((t) => t.netPnl)) : 0,
+    medianTrade: median(pnls),
+    bestTrade,
+    worstTrade,
     tradeCount,
-    wins: wins.length,
-    losses: losses.length,
-    breakevens: breakevens.length,
+    wins,
+    losses,
+    breakevens,
     winRate,
     // Тот же знаменатель, что у winRate: вместе они дают 100 %.
-    lossRate: decided > 0 ? (losses.length / decided) * 100 : 0,
+    lossRate: decided > 0 ? (losses / decided) * 100 : 0,
     profitFactor: grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0,
     payoffRatio: avgLoss > 0 ? avgWin / avgLoss : avgWin > 0 ? Infinity : 0,
     expectancy: tradeCount > 0 ? totalNetPnl / tradeCount : 0,
-    avgReturnPct: tradeCount > 0 ? mean(sorted.map((t) => t.returnPct)) : 0,
+    avgReturnPct: tradeCount > 0 ? returns / tradeCount : 0,
     avgWin,
     avgLoss,
-    avgWinPct: wins.length ? mean(wins.map((t) => t.returnPct)) : 0,
-    avgLossPct: losses.length ? mean(losses.map((t) => t.returnPct)) : 0,
-    winLossRatio: losses.length ? wins.length / losses.length : wins.length > 0 ? Infinity : 0,
+    avgWinPct: wins ? winReturns / wins : 0,
+    avgLossPct: losses ? lossReturns / losses : 0,
+    winLossRatio: losses ? wins / losses : wins > 0 ? Infinity : 0,
     kellyPct,
     recoveryFactor: maxDrawdown > 0 ? totalNetPnl / maxDrawdown : totalNetPnl > 0 ? Infinity : 0,
     avgRR,
-    stdDevTradePnl: std(sorted.map((t) => t.netPnl)),
+    stdDevTradePnl: std(pnls),
     largestWinStreak,
     largestLossStreak,
     maxDrawdown,
@@ -674,20 +691,20 @@ const dayMap = new Map<
     winningDays,
     losingDays,
     percentWinningDays: tradingDays > 0 ? (winningDays / tradingDays) * 100 : 0,
-    bestDayPnl: daily.length ? Math.max(...daily.map((d) => d.pnl)) : 0,
-    worstDayPnl: daily.length ? Math.min(...daily.map((d) => d.pnl)) : 0,
-    avgDurationMs: tradeCount > 0 ? mean(sorted.map((t) => t.durationMs)) : 0,
-    avgWinDurationMs: wins.length ? mean(wins.map((t) => t.durationMs)) : 0,
-    avgLossDurationMs: losses.length ? mean(losses.map((t) => t.durationMs)) : 0,
+    bestDayPnl,
+    worstDayPnl,
+    avgDurationMs: tradeCount > 0 ? duration / tradeCount : 0,
+    avgWinDurationMs: wins ? winDuration / wins : 0,
+    avgLossDurationMs: losses ? lossDuration / losses : 0,
     totalFees,
     avgFeePerTrade: tradeCount > 0 ? totalFees / tradeCount : 0,
     feesToProfitPct: grossProfit > 0 ? (totalFees / grossProfit) * 100 : 0,
     totalPips,
-    avgPips: pipTrades.length ? totalPips / pipTrades.length : 0,
+    avgPips: pipCount ? totalPips / pipCount : 0,
     totalSwap,
     totalCommission,
     totalLots,
-    avgLot: lotTrades.length ? totalLots / lotTrades.length : 0,
+    avgLot: lotCount ? totalLots / lotCount : 0,
     equityCurve,
     daily,
     bySide,
@@ -702,14 +719,10 @@ const dayMap = new Map<
     byMistake,
     byPattern,
     bySession,
-    pnlBins: pnlHistogram(sorted),
-    rBins: rHistogram(sorted),
+    pnlBins: pnlHistogram(pnls, worstTrade, bestTrade),
+    rBins: rHistogram(rMultiples),
     holdBins: holdHistogram(sorted),
     trend: computeTrend(sorted, initialCapital, now),
-    scopeAccounts: [
-      ...new Map(
-        sorted.map((t) => [`${t.accountId}|${t.exchange}`, { accountId: t.accountId, exchange: t.exchange }]),
-      ).values(),
-    ],
+    scopeAccounts: [...scopeAccounts.values()],
   };
 }

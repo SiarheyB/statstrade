@@ -60,21 +60,17 @@ export function invalidateFeatureCache(): void {
   inflight = null;
 }
 
+function defaultEnabled(key: FeatureKey): boolean {
+  return (FEATURE_DEFAULTS[key] as { defaultEnabled?: boolean }).defaultEnabled ?? true;
+}
+
 // Effective config for a feature: DB row (if any) merged over the static
 // defaults. No row = feature enabled with defaults (new features are on by
 // default, same pattern as ExchangeToggle).
 export async function getFeatureConfig<K extends FeatureKey>(key: K): Promise<FeatureConfigValue<K>> {
   const defaults = stripMeta(FEATURE_DEFAULTS[key]);
   const row = (await featureRows()).get(key);
-  if (!row) {
-    // Большинство фич по умолчанию включены (defaultEnabled не задан) — их
-    // отсутствие в БД не должно ничего скрывать. Явный defaultEnabled:false
-    // (см. gamePublicAccess) — исключение для тумблеров, где включённость
-    // «по умолчанию, пока никто не трогал» была бы утечкой доступа, а не
-    // удобством.
-    const defaultEnabled = (FEATURE_DEFAULTS[key] as { defaultEnabled?: boolean }).defaultEnabled ?? true;
-    return { enabled: defaultEnabled, ...defaults } as FeatureConfigValue<K>;
-  }
+  if (!row) return { enabled: defaultEnabled(key), ...defaults } as FeatureConfigValue<K>;
   let overrides: Record<string, unknown> = {};
   if (row.config) {
     try {
@@ -84,6 +80,15 @@ export async function getFeatureConfig<K extends FeatureKey>(key: K): Promise<Fe
     }
   }
   return { enabled: row.enabled, ...defaults, ...overrides } as FeatureConfigValue<K>;
+}
+
+// Для навигации достаточно имён выключенных функций. Настройки, значения
+// порогов и незарегистрированные ключи из старых версий остаются на сервере.
+export async function disabledFeatures(): Promise<FeatureKey[]> {
+  const rows = await featureRows();
+  return (Object.keys(FEATURE_DEFAULTS) as FeatureKey[]).filter((key) => {
+    return !(rows.get(key)?.enabled ?? defaultEnabled(key));
+  });
 }
 
 export async function getAllFeatureConfigs(): Promise<

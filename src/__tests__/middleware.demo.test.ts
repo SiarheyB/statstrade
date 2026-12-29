@@ -18,10 +18,10 @@ function middleware(request: NextRequest) {
 
 const SECRET = "test-secret-for-middleware";
 
-async function token(claims: Record<string, unknown>): Promise<string> {
+async function token(claims: Record<string, unknown>, age = 0): Promise<string> {
   return new SignJWT(claims)
     .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
+    .setIssuedAt(Math.floor(Date.now() / 1000) - age)
     .setExpirationTime("1h")
     .sign(new TextEncoder().encode(SECRET));
 }
@@ -34,6 +34,36 @@ function request(path: string, method: string, jwt: string): NextRequest {
 
 const demoClaims = { userId: "demo-1", email: "demo@tradestats.local", demo: true, v: 0 };
 const userClaims = { userId: "u-1", email: "user@example.com", demo: false, v: 0 };
+
+describe("Продление сессии", () => {
+  beforeAll(() => { process.env.JWT_SECRET = SECRET; });
+
+  it("не перевыпускает свежий JWT на каждый запрос, старый продлевает", async () => {
+    const fresh = await middleware(request("/api/accounts", "GET", await token(userClaims)));
+    expect(fresh.cookies.get("ts_session")).toBeUndefined();
+    const old = await middleware(request("/api/accounts", "GET", await token(userClaims, 300)));
+    expect(old.cookies.get("ts_session")?.maxAge).toBe(5 * 3600);
+  });
+
+  it.each(["/api/demo", "/api/demo/exit", "/api/auth/logout", "/api/auth/login", "/api/account/delete"])(
+    "не продлевает сессию при смене авторизации %s", async (path) => {
+      const res = await middleware(request(path, "POST", await token(userClaims, 300)));
+      expect(res.cookies.get("ts_session")).toBeUndefined();
+    },
+  );
+
+  it.each([demoClaims, userClaims])("не принимает запоздалое продление после выхода $userId", async (claims) => {
+    const late = await middleware(request("/api/accounts", "GET", await token(claims, 300)));
+    const jwt = late.cookies.get("ts_session")!.value;
+    for (const [path, status] of [["/login", 200], ["/dashboard", 307], ["/api/admin/users", 404]] as const) {
+      const req = request(path, "GET", jwt);
+      req.cookies.set("ts_logged_out", "1");
+      const res = await middleware(req);
+      expect(res.status).toBe(status);
+      expect(res.cookies.get("ts_session")?.value).toBeFalsy();
+    }
+  });
+});
 
 describe("middleware: демо-режим только для чтения", () => {
   beforeAll(() => {

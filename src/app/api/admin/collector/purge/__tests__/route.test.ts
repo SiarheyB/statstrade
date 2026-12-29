@@ -43,6 +43,7 @@ describe("admin/collector/purge", () => {
     });
     it("returns 200 and purges with a valid date", async () => {
       asAdmin();
+      mockPrisma.$executeRaw.mockImplementation(async (sql: TemplateStringsArray) => sql[0].includes("ObDepthMinute") ? 3 : 0);
       const res = await POST(
         new Request(base, {
           method: "POST",
@@ -53,7 +54,8 @@ describe("admin/collector/purge", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.ok).toBe(true);
-      expect(body).toHaveProperty("total");
+      expect(body.deleted.depth).toBe(3);
+      expect(body.total).toBe(3);
     });
   });
 

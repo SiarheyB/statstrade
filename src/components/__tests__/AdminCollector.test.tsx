@@ -55,6 +55,16 @@ describe('AdminCollector', () => {
     vi.unstubAllGlobals();
   });
 
+  it('labels closed depth minutes separately from large trades', async () => {
+    vi.mocked(fetch).mockResolvedValue(Response.json({
+      ...makePayload(),
+      tableStats: [{ tbl: 'ObDepthMinute', last_min: 4, last_t: '2026-07-19T11:59:00Z' }],
+    }));
+    render(<AdminCollector />);
+    expect(await screen.findByText('admin.collector.depthMinute')).toBeVisible();
+    expect(screen.queryByText('admin.collector.big')).toBeNull();
+  });
+
   it('shows both retention values in the status bar', async () => {
     (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,

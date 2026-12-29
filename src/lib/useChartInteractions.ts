@@ -423,14 +423,14 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
       }
       scheduleRedraw();
     }
-  }, []);
+  }, [axisOf, clampToBounds, fitPriceToCandles, maybeTriggerHistory, projOf, scheduleRedraw]);
 
   const onLeave = useCallback(() => {
     hoverRef.current = null;
     dragRef.current = null;
     drawingResizeRef.current = null;
     scheduleRedraw();
-  }, []);
+  }, [scheduleRedraw]);
 
   const onDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const o = optsRef.current;
@@ -524,7 +524,7 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
         mx >= lay.plotX + lay.plotW ? "zoomY" : my >= lay.plotH - 8 ? "zoomX" : "pan";
       dragRef.current = { mx, my, mode: mode2, view: { ...v2 } };
     }
-  }, []);
+  }, [projOf]);
 
   const onUp = useCallback(() => {
     const o = optsRef.current;
@@ -555,6 +555,25 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
     optsRef.current.redraw();
   }, []);
 
+  const zoomTime = useCallback((factor: number, anchor = 0.5) => {
+    const v = viewRef.current;
+    if (!v) return;
+    const axis = axisOf();
+    const b = boundsRef.current;
+    const start = axis.compress(v.t0);
+    const span = axis.compress(v.t1) - start;
+    const cursor = start + anchor * span;
+    const max = b ? (axis.compress(b.t1) - axis.compress(b.t0)) * TIME_ZOOM_OUT_LIMIT : Infinity;
+    const min = b ? b.step * 3 * ZOOM_IN_LIMIT : 0;
+    const width = Math.min(max, Math.max(min, span * factor));
+    const next = fitPriceToCandles(clampToBounds({
+      ...v, t0: axis.expand(cursor - anchor * width), t1: axis.expand(cursor + (1 - anchor) * width),
+    }));
+    viewRef.current = next;
+    maybeTriggerHistory(next);
+    scheduleRedraw();
+  }, [axisOf, clampToBounds, fitPriceToCandles, maybeTriggerHistory, scheduleRedraw]);
+
   useEffect(() => {
     const cv = opts.canvasRef.current;
     if (!cv) return;
@@ -571,41 +590,29 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
       const fx = Math.min(1, Math.max(0, (mx - plotX) / plotW));
       const fy = Math.min(1, Math.max(0, my / plotH));
       const b = boundsRef.current;
-      const axis = axisOf();
-      const maxTSpan = b ? (axis.compress(b.t1) - axis.compress(b.t0)) * TIME_ZOOM_OUT_LIMIT : Infinity;
-      const minTSpan = b ? b.step * 3 * ZOOM_IN_LIMIT : 0;
+      if (mx < plotX + plotW) {
+        zoomTime(factor, fx);
+        return;
+      }
       const maxPSpan = b ? (b.y1 - b.y0) * ZOOM_OUT_LIMIT : Infinity;
       const minPSpan = b ? (b.y1 - b.y0) * 0.05 * ZOOM_IN_LIMIT : 0;
       const clamp = (val: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, val));
 
-      // Зум держит под курсором ту же точку графика — считаем это в «торговом»
-      // времени, иначе при наведении рядом с выходными окно уезжает вбок.
-      const cv0 = axis.compress(v.t0);
-      const cv1 = axis.compress(v.t1);
-      const tcur = cv0 + fx * (cv1 - cv0);
       // Колесо над графиком растягивает/сжимает ТОЛЬКО время, цена не
       // трогается; над шкалой цены справа — только цену. Раньше колесо
       // приближало обе оси сразу, и график «отдалялся», а не растягивался.
-      let next = { ...v };
-      const overPriceAxis = mx >= plotX + plotW;
-      if (overPriceAxis) {
-        const pcur = v.y1 - fy * (v.y1 - v.y0);
-        const pspan = clamp((v.y1 - v.y0) * factor, minPSpan, maxPSpan);
-        next = { ...next, y1: pcur + fy * pspan, y0: pcur - (1 - fy) * pspan };
-      } else {
-        const tspan = clamp((cv1 - cv0) * factor, minTSpan, maxTSpan);
-        next = { ...next, t0: axis.expand(tcur - fx * tspan), t1: axis.expand(tcur + (1 - fx) * tspan) };
-      }
-      next = clampToBounds(next);
-      if (!overPriceAxis) next = fitPriceToCandles(next);
+      const pcur = v.y1 - fy * (v.y1 - v.y0);
+      const pspan = clamp((v.y1 - v.y0) * factor, minPSpan, maxPSpan);
+      const next = clampToBounds({ ...v, y1: pcur + fy * pspan, y0: pcur - (1 - fy) * pspan });
       viewRef.current = next;
       maybeTriggerHistory(next);
       scheduleRedraw();
     };
     cv.addEventListener("wheel", onWheel, { passive: false });
     return () => cv.removeEventListener("wheel", onWheel);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opts.canvasRef.current]);
+    // Canvas can be mounted after a spinner. Reading ref.current during
+    // render misses that transition until the next network update.
+  });
 
   // Delete/Backspace удаляет выбранный рисунок — не срабатывает, пока фокус
   // в текстовом поле (например, в другой части страницы), и не срабатывает
@@ -627,6 +634,6 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
 
   return {
     viewRef, layoutRef, boundsRef, hoverRef, snappedRef, dragRef, drawingDragRef, drawingResizeRef,
-    onMove, onLeave, onDown, onUp, onDouble,
+    onMove, onLeave, onDown, onUp, onDouble, zoomTime,
   };
 }

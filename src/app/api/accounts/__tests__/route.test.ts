@@ -42,6 +42,17 @@ const account = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("GET /api/accounts", () => {
+  it("для планировщика читает только поля расписания без секретов, балансов и подсчётов", async () => {
+    asUser();
+    mockPrisma.exchangeAccount.findMany.mockResolvedValue([]);
+    const res = await GET(new Request(base + "?sync=1"));
+    expect(res.status).toBe(200);
+    expect(mockPrisma.exchangeAccount.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId: expect.any(String) },
+      select: { id: true, source: true, syncStatus: true, lastSyncAt: true, autoSync: true, syncIntervalMinutes: true },
+    }));
+    expect(mockPrisma.fill.groupBy).not.toHaveBeenCalled();
+  });
   it("returns 401 when not authenticated", async () => {
     asGuest();
     const res = await GET(new Request(base));

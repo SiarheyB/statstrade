@@ -23,6 +23,7 @@ export type ObHeatmap = {
   bins: number;
   cols: number;
   grid: number[][]; // [col][bin] средняя интенсивность (base units)
+  midpoints?: (number | null)[]; // средняя середина стакана для окраски каждой колонки
   maxVal: number;
   price: number; // последняя mid (центр последнего снапшота)
   times: number[]; // ms-таймстемпы колонок (длина = cols)
@@ -394,6 +395,7 @@ export type DeltaSeries = {
   times: number[]; // центры корзин
   buy: number[];
   sell: number[];
+  trades: number[]; // число исполнений, не число строк агрегата
   delta: number[]; // buy - sell за корзину
   cvd: number[]; // кумулятивная дельта
 };
@@ -426,10 +428,12 @@ export async function computeDelta(
   //
   // Порядок запасных уровней тот же, что у карты: пока каскад догоняет
   // историю, часовой и дневной ещё пусты, и чтение честно падает на минутный.
-  let rows: { col: number; buy: number; sell: number }[] = [];
+  type Bucket = { col: number; buy: number; sell: number; trades: number };
+  let rows: Bucket[] = [];
   for (const lvl of LEVEL_FALLBACK[rollupLevelFor(fromMs, toMs, cols)]) {
-    rows = await prisma.$queryRaw<{ col: number; buy: number; sell: number }[]>`
+    rows = await prisma.$queryRaw<Bucket[]>`
       SELECT ${colExprR}::int AS col,
+             SUM("trades")::float8 AS trades,
              SUM("buyVol")::float8 AS buy,
              SUM("sellVol")::float8 AS sell
       FROM ${Prisma.raw(`"${TRADE_ROLLUP_TABLES[lvl]}"`)}
@@ -440,8 +444,9 @@ export async function computeDelta(
   }
   if (rows.length === 0) {
     const colExpr = Prisma.sql`floor((extract(epoch from "t") * 1000 - ${fromMs}) / ${xspan} * ${cols})`;
-    rows = await prisma.$queryRaw<{ col: number; buy: number; sell: number }[]>`
+    rows = await prisma.$queryRaw<Bucket[]>`
       SELECT ${colExpr}::int AS col,
+             SUM("trades")::float8 AS trades,
              SUM("buyVol")::float8 AS buy,
              SUM("sellVol")::float8 AS sell
       FROM "ObTrade"
@@ -454,10 +459,12 @@ export async function computeDelta(
   const clampCol = (c: number) => Math.max(0, Math.min(cols - 1, c));
   const buy = new Array(cols).fill(0);
   const sell = new Array(cols).fill(0);
+  const trades = new Array(cols).fill(0);
   for (const r of rows) {
     const c = clampCol(r.col);
     buy[c] += r.buy;
     sell[c] += r.sell;
+    trades[c] += r.trades;
   }
   const delta = buy.map((b, i) => b - sell[i]);
   const cvd: number[] = [];
@@ -467,7 +474,7 @@ export async function computeDelta(
     cvd.push(run);
   }
   const times = new Array(cols).fill(0).map((_, c) => Math.round(fromMs + ((c + 0.5) / cols) * xspan));
-  return { times, buy, sell, delta, cvd };
+  return { times, buy, sell, trades, delta, cvd };
 }
 
 export type FootprintLevel = { price: number; buy: number; sell: number };
@@ -930,10 +937,11 @@ export async function computeOrderflow(
       GROUP BY col, "price"
     `;
   }
-  let colStats: { col: number; n: number; ex: number }[];
+  let colStats: { col: number; n: number; ex: number; mid?: number }[];
   if (usedLevel) {
-    colStats = await prisma.$queryRaw<{ col: number; n: number; ex: number }[]>`
-      SELECT ${colExprR}::int AS col, SUM("snaps")::int AS n, COUNT(DISTINCT "exchange")::int AS ex
+    colStats = await prisma.$queryRaw<typeof colStats>`
+      SELECT ${colExprR}::int AS col, SUM("snaps")::int AS n, COUNT(DISTINCT "exchange")::int AS ex,
+             SUM("midSum") / NULLIF(SUM("snaps"), 0) AS mid
       FROM ${Prisma.raw(`"${ROLLUP_TABLES[usedLevel].snaps}"`)}
       WHERE "symbol" = ${symbol} AND "bucket" >= ${from} AND "bucket" <= ${to} ${exFilter}
       GROUP BY col
@@ -957,7 +965,11 @@ export async function computeOrderflow(
     `;
   }
   const kByCol = new Map<number, number>();
-  for (const s of colStats) kByCol.set(s.col, (s.ex || 1) / (s.n || 1));
+  const midpoints = new Array<number | null>(cols).fill(null);
+  for (const s of colStats) {
+    kByCol.set(s.col, (s.ex || 1) / (s.n || 1));
+    if (s.mid && s.mid > 0 && s.col >= 0 && s.col < cols) midpoints[s.col] = +s.mid.toPrecision(8);
+  }
 
   let pMin = Infinity;
   let pMax = -Infinity;
@@ -1052,7 +1064,7 @@ export async function computeOrderflow(
   }
 
   return {
-    priceMin: pMin, priceMax: pMax, bins, cols, grid, maxVal, price, times,
+    priceMin: pMin, priceMax: pMax, bins, cols, grid, midpoints, maxVal, price, times,
     profileBid, profileAsk, profileMax,
   };
 }
@@ -1486,6 +1498,7 @@ export async function computeImbalance(
   fromMs: number,
   toMs: number,
   cols = 240,
+  thresholds = { high: 0.7, low: -0.7 },
 ): Promise<Imbalance | null> {
   const ba = await computeBA(symbol, exchange, fromMs, toMs, cols);
   if (!ba) return null;
@@ -1512,19 +1525,17 @@ export async function computeImbalance(
 
   // Поиск алертов.
   const alerts: ImbalanceAlert[] = [];
-  const HIGH_THRESHOLD = 0.7;
-  const LOW_THRESHOLD = -0.7;
   let prevRatio = ratio[0] ?? 0;
   for (let i = 0; i < n; i++) {
     const r = ratio[i];
-    if (r > HIGH_THRESHOLD) {
+    if (r > thresholds.high) {
       alerts.push({
         t: ba.times[i],
         type: "high_imbalance",
         value: r,
         message: `Высокий дисбаланс: ask=${((1 + r) / 2 * 100).toFixed(0)}%`,
       });
-    } else if (r < LOW_THRESHOLD) {
+    } else if (r < thresholds.low) {
       alerts.push({
         t: ba.times[i],
         type: "low_imbalance",

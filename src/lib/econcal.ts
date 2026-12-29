@@ -8,7 +8,7 @@ import { getFeatureConfig } from "./featureConfig";
 // "actual" value is filled in once a release happens.
 //
 // Общий выключатель раздела — фича `econcal` в /admin/features (тот же
-// механизм, что у forex/game/…): выключенный календарь пропадает у ВСЕХ,
+// механизм, что у forex/…): выключенный календарь пропадает у ВСЕХ,
 // включая админа, и приложение перестаёт ходить за событиями наружу.
 
 // The free ForexFactory/faireconomy feed reliably serves only the current week.

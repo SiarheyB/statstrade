@@ -43,6 +43,25 @@ describe("GET /api/admin/features", () => {
 });
 
 describe("PATCH /api/admin/features", () => {
+  it.each(["orderflowDepth", "orderflowTape"])("audits updates to %s", async key => {
+    asAdmin();
+    const res = await PATCH(new Request(base, {method: "PATCH", body: JSON.stringify({key, enabled:false})}));
+    expect(res.status).toBe(200);
+    expect(featureConfig.setFeatureConfig).toHaveBeenCalledWith(key, {enabled:false, config:undefined});
+    expect(mockRecordAudit).toHaveBeenCalledWith(expect.anything(), "feature.config", expect.objectContaining({targetId:key}));
+  });
+
+  it.each([
+    ["volumeProfile", {bins: 1000000}],
+    ["divergenceScanner", {minDivergenceBars: 12, maxDivergenceBars: 2}],
+    ["imbalanceIndicator", {speedWindowMs: 1}],
+    ["orderflowTape", {enabled: 0}],
+  ])("rejects unsafe or inconsistent settings for %s", async (key, config) => {
+    asAdmin();
+    const res = await PATCH(new Request(base, {method:"PATCH", body:JSON.stringify({key, config})}));
+    expect(res.status).toBe(400);
+    expect(featureConfig.setFeatureConfig).not.toHaveBeenCalled();
+  });
   it("returns 404 when no admin session", async () => {
     asNonAdmin();
     asGuest();

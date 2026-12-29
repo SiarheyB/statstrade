@@ -58,7 +58,7 @@ describe('SyncProvider', () => {
 
   it('runs syncAccount through completion and sets a notice', async () => {
     const fetchMock = vi.fn((url: string) => {
-      if (url === '/api/accounts') {
+      if (url === '/api/accounts?sync=1') {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
       if (url.includes('/sync')) {
@@ -94,7 +94,7 @@ describe('SyncProvider', () => {
 
   it('sets error notice when sync fails', async () => {
     const fetchMock = vi.fn((url: string) => {
-      if (url === '/api/accounts') {
+      if (url === '/api/accounts?sync=1') {
         return Promise.resolve({ ok: true, json: () => Promise.resolve([]) });
       }
       if (url.includes('/sync')) {
@@ -123,7 +123,7 @@ describe('SyncProvider', () => {
 
   it('syncAll fetches accounts and syncs non-mt accounts', async () => {
     const fetchMock = vi.fn((url: string) => {
-      if (url === '/api/accounts') {
+      if (url === '/api/accounts?sync=1') {
         return Promise.resolve({
           ok: true,
           json: () =>
@@ -163,7 +163,7 @@ describe('SyncProvider', () => {
   it('scheduler tick starts due auto-syncs on mount', async () => {
     vi.useRealTimers();
     const fetchMock = vi.fn((url: string) => {
-      if (url === '/api/accounts') {
+      if (url === '/api/accounts?sync=1') {
         return Promise.resolve({
           ok: true,
           json: () =>

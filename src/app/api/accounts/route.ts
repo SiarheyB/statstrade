@@ -50,7 +50,16 @@ export async function GET(req: Request) {
   const user = await getAuthUser();
   if (!user) return unauthorized();
 
-  const withCounts = new URL(req.url).searchParams.get("counts") === "1";
+  const params = new URL(req.url).searchParams;
+  // Минутный опрос и «Синхронизировать всё» не показывают ключи и балансы.
+  if (params.get("sync") === "1") {
+    const schedule = await prisma.exchangeAccount.findMany({
+      where: { userId: user.userId },
+      select: { id: true, source: true, syncStatus: true, lastSyncAt: true, autoSync: true, syncIntervalMinutes: true },
+    });
+    return NextResponse.json(schedule);
+  }
+  const withCounts = params.get("counts") === "1";
 
   const accounts = await prisma.exchangeAccount.findMany({
     where: { userId: user.userId },

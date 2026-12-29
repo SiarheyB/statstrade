@@ -43,7 +43,9 @@ export function pickLatest(names: string[], platform: PerimetrPlatform): { file:
 /** Файл для скачивания. Если папку прочитать нельзя — прежнее имя-симлинк. */
 export async function latestPerimetr(platform: PerimetrPlatform): Promise<{ file: string; version: string | null }> {
   try {
-    const found = pickLatest(await readdir(DIR), platform);
+    // Каталог монтируется при запуске. Без этой пометки Turbopack включает
+    // исходники всего проекта в список зависимостей обработчика загрузок.
+    const found = pickLatest(await readdir(/* turbopackIgnore: true */ DIR), platform);
     if (found) return found;
   } catch {
     // папки нет (локальная разработка) или нет прав — запасной вариант ниже

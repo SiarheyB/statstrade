@@ -1,0 +1,91 @@
+import { expect, it, vi } from "vitest";
+import { prisma } from "@/lib/db";
+import { readDepth, readProfile, createDepthReader } from "../depthData";
+import { MINUTE, calculatePanel, compactUpdate, type Reading } from "../depth";
+
+const t = Date.UTC(2026, 1, 10, 1);
+it("SQL averages USDT without filling gaps, isolates venues, uses candles, retains delta and signs", async () => {
+  await prisma.$transaction(async (tx) => {
+    for (const table of ["ObDepthMinute", "ObTradeRollup", "ObFootprintRollup", "ObCandle"])
+      await tx.$executeRawUnsafe(
+        `CREATE TEMP TABLE "${table}" (LIKE public."${table}" INCLUDING ALL) ON COMMIT DROP`,
+      );
+    await tx.$executeRaw`INSERT INTO "ObDepthMinute"
+      SELECT 'BTCUSDT','binance-spot', '2026-02-10 01:00Z'::timestamptz+i*interval '1 minute',
+        array_fill((100+i)::real,ARRAY[14]),16383, 10, 98,102,97,99 FROM generate_series(0,5) i`;
+    await tx.$executeRaw`INSERT INTO "ObTradeRollup" VALUES
+      ('BTCUSDT','binance-spot','2026-02-10 01:00Z', 5,2,8),
+      ('BTCUSDT','binance-spot','2026-02-10 01:01Z', 2,1,4),
+      ('BTCUSDT','binance-futures','2026-02-10 01:02Z', 40,50,5),
+      ('ETHUSDT','binance-spot','2026-02-10 01:00Z', 200,100,10)`;
+    await tx.$executeRaw`INSERT INTO "ObCandle" (symbol,exchange,interval,t,o,h,l,c,v) VALUES
+      ('BTCUSDT','binance-spot','5m','2026-02-10 01:00Z', 99,104,96,101,12)`;
+    await tx.$executeRaw`INSERT INTO "ObFootprintRollup" VALUES
+      ('BTCUSDT','binance-spot','2026-02-10 01:00Z',100,2,8),
+      ('BTCUSDT','binance-futures','2026-02-10 01:00Z',100,1,0)`;
+    const rows = await readDepth("BTCUSDT", "5m", t, t + 4 * MINUTE, tx);
+    expect(rows).toHaveLength(2);
+    const last = calculatePanel(rows, "binance-spot", "5m", t + 4 * MINUTE).at(-1)!;
+    expect(last.price).toEqual([99, 104, 96, 101]);
+    expect(last.flow).toEqual([7, 3, 12]);
+    expect(last.tradeDelta).toBeNull();
+    await tx.$executeRaw`UPDATE "ObDepthMinute" SET "tradeCount"=2,"tradeDelta"=-2`;
+    const missing = await readDepth("BTCUSDT", "5m", t, t + 4 * MINUTE, tx);
+    expect(calculatePanel(missing, "binance-spot", "5m", t + 4 * MINUTE).at(-1)?.tradeDelta).toBeNull();
+    await tx.$executeRaw`UPDATE "ObDepthMinute" SET "tradeCount"=4,"tradeDelta"=2 WHERE bucket='2026-02-10 01:01Z'`;
+    const match = await readDepth("BTCUSDT", "5m", t, t + 4 * MINUTE, tx);
+    expect(calculatePanel(match, "binance-spot", "5m", t + 4 * MINUTE).at(-1)?.tradeDelta).toBe(-6);
+    expect(last.levels?.[0]).toBe(102);
+    const profile = await readProfile("BTCUSDT", "5m", t, t + 5 * MINUTE, tx);
+    expect(profile).toContainEqual({ exchange: "binance-spot", price: 100, delta: -6 });
+    await tx.$executeRaw`UPDATE "ObDepthMinute" SET epoch=12 WHERE bucket='2026-02-10 01:02Z'`;
+    const mixed = await readDepth("BTCUSDT", "5m", t, t + 4 * MINUTE, tx);
+    expect(calculatePanel(mixed, "binance-spot", "5m", t + 4 * MINUTE).at(-1)?.levels).toBeNull();
+    const minute = await readDepth("BTCUSDT", "1m", t, t, tx);
+    expect(minute[0].c).toBe(99);
+  });
+});
+it("bounds warm reads and reuses the 5m profile", async () => {
+  const read = vi.fn(async () => []),
+    profile = vi.fn(async () => []);
+  const load = createDepthReader(read, profile);
+  await load("BTCUSDT", "1m", t);
+  await load("BTCUSDT", "1m", t + MINUTE);
+  expect(read).toHaveBeenLastCalledWith("BTCUSDT", "1m", t - 3 * MINUTE, t + MINUTE);
+  expect(profile).toHaveBeenCalledTimes(1);
+  await load("ETHUSDT", "1m", t + MINUTE);
+  expect(profile).toHaveBeenCalledTimes(2);
+});
+it("recovers both charts and profile after history arrives in a previously empty market", async () => {
+  const past: Reading[] = Array.from({ length: 31 }, (_, i) => ({
+    t: new Date(t + (i - 29) * MINUTE),
+    exchange: "binance-spot",
+    o: 99,
+    h: 101,
+    l: 98,
+    c: 100,
+    levels: Array(14).fill(i + 1),
+    mask: 16383,
+    epoch: 1,
+    samples: 1,
+    buy: 3,
+    sell: 1,
+    trades: 4,
+  }));
+  let ready = false;
+  const read = vi.fn(async (_symbol: string, _tf: string, start: number, end: number) =>
+    ready ? past.filter((r) => +r.t >= start && +r.t <= end) : [],
+  );
+  const profile = vi.fn(async () => (ready ? [{ exchange: "binance-spot", price: 99, delta: 3 }] : []));
+  const load = createDepthReader(read, profile);
+  await load("ETHUSDT", "1m", t);
+  ready = true;
+  const result = compactUpdate(await load("ETHUSDT", "1m", t + MINUTE), t);
+  expect(result.panels[1].bars.at(-1)?.history).toBe(30);
+  expect(result.panels[1].bars).toHaveLength(120);
+  expect(result.panels[1].profile).toEqual([[99, 3]]);
+  const next = await load("ETHUSDT", "1m", t + 2 * MINUTE);
+  expect(compactUpdate(next, t).panels[1].bars).toHaveLength(120);
+  expect(compactUpdate(next, t + MINUTE).panels[1].bars.length).toBeLessThan(8);
+  expect(read).toHaveBeenLastCalledWith("ETHUSDT", "1m", t - 2 * MINUTE, t + 2 * MINUTE);
+});

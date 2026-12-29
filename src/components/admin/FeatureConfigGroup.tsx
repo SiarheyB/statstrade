@@ -21,6 +21,7 @@ export default function FeatureConfigGroup({ keys }: { keys: string[] }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
   const [saved, setSaved] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -53,6 +54,8 @@ export default function FeatureConfigGroup({ keys }: { keys: string[] }) {
 
   async function patch(key: string, body: { enabled?: boolean; config?: Record<string, number> }) {
     setBusy(key);
+    setSaved(null);
+    setFailure(null);
     try {
       const res = await fetch("/api/admin/features", {
         method: "PATCH",
@@ -66,7 +69,12 @@ export default function FeatureConfigGroup({ keys }: { keys: string[] }) {
           setSaved(key);
           setTimeout(() => setSaved(null), 1500);
         }
+      } else {
+        const data = await res.json().catch(() => null);
+        setFailure({key, message: data?.error || "Не удалось сохранить настройки."});
       }
+    } catch {
+      setFailure({key, message: "Не удалось сохранить настройки. Проверьте соединение."});
     } finally {
       setBusy(null);
     }
@@ -139,6 +147,7 @@ export default function FeatureConfigGroup({ keys }: { keys: string[] }) {
                 </div>
               </div>
             )}
+            {failure?.key === r.key && <p className="mt-2 text-sm text-loss" role="alert">{failure.message}</p>}
           </div>
         );
       })}

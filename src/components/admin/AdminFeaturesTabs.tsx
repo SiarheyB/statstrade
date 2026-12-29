@@ -1,8 +1,7 @@
 "use client";
 
 // /admin/features валил в одну кучу шесть разных индикаторов/фич — разбито
-// по вкладкам, тем же приёмом, что уже есть у /admin/game (AdminGameTabs.tsx)
-// и /admin/collector (AdminCollectorTabs.tsx): кнопки в шапке переключают,
+// по вкладкам, как и в /admin/collector. Кнопки в шапке переключают,
 // что показано, а не «листай, пока не найдёшь».
 //
 // Каждый индикатор — своя кнопка, а не одна общая «Индикаторы» на все
@@ -11,16 +10,18 @@
 // (страница «Playbooks», ссылки на статистику) — общая кнопка для них
 // уместна, у обоих просто «включено/выключено» и один-два параметра.
 //
-// forex/game/tradeRecommendations/econcal/news/orderflow/liqmap сюда не
+// forex/tradeRecommendations/econcal/news/orderflow/liqmap сюда не
 // попадают вовсе — у них СВОИ страницы в админке, а не вкладка здесь.
 import { useState } from "react";
-import { BarChart3, Waves, Gauge, LineChart, Dices, NotebookPen } from "lucide-react";
+import { BarChart3, Waves, Gauge, LineChart, Dices, NotebookPen, ChartCandlestick, Activity } from "lucide-react";
 import FeatureConfigGroup from "@/components/admin/FeatureConfigGroup";
 
 const TABS = [
   { id: "volumeProfile", label: "Volume Profile", Icon: BarChart3, keys: ["volumeProfile"] },
   { id: "divergenceScanner", label: "Divergence Scanner", Icon: Waves, keys: ["divergenceScanner"] },
   { id: "imbalanceIndicator", label: "Bid/Ask Imbalance", Icon: Gauge, keys: ["imbalanceIndicator"] },
+  { id: "orderflowDepth", label: "Z-score и глубина", Icon: ChartCandlestick, keys: ["orderflowDepth"] },
+  { id: "orderflowTape", label: "Лента сделок", Icon: Activity, keys: ["orderflowTape"] },
   { id: "exitEfficiency", label: "Exit Efficiency", Icon: LineChart, keys: ["exitEfficiency"] },
   { id: "monteCarlo", label: "Monte Carlo", Icon: Dices, keys: ["monteCarlo"] },
   { id: "sections", label: "Разделы кабинета", Icon: NotebookPen, keys: ["playbooks", "mentorMode"] },

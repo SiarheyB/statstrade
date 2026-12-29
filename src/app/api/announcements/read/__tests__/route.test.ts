@@ -48,6 +48,20 @@ describe("POST /api/announcements/read", () => {
     });
   });
 
+  it("записывает всю группу для текущего пользователя за один запрос", async () => {
+    expect((await POST(req({ ids: ["a1", "a2", "a1"] }))).status).toBe(200);
+    expect(mockPrisma.announcementRead.createMany).toHaveBeenCalledWith({
+      data: [{ userId: "u1", announcementId: "a1" }, { userId: "u1", announcementId: "a2" }],
+      skipDuplicates: true,
+    });
+  });
+
+  it("отклоняет слишком большие списки и пустой запрос", async () => {
+    expect((await POST(req({ ids: Array(101).fill("a1") }))).status).toBe(400);
+    expect((await POST(req(null))).status).toBe(400);
+    expect(mockPrisma.announcementRead.createMany).not.toHaveBeenCalled();
+  });
+
   it("returns 500 when prisma throws", async () => {
     mockPrisma.announcementRead.upsert.mockRejectedValue(new Error("db down"));
     const res = await POST(req({ announcementId: "a1" }));

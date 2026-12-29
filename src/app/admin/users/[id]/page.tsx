@@ -5,7 +5,6 @@ import { isAdminEmail } from "@/lib/admin";
 import { getServerT } from "@/lib/i18n/server";
 import { ArrowLeft, ShieldCheck, KeyRound, Plug } from "lucide-react";
 import UserDetailTabs from "@/components/admin/UserDetailTabs";
-import PlayerGameCard from "@/components/admin/game/PlayerGameCard";
 import UserDetailActions from "@/components/admin/UserDetailActions";
 
 export const dynamic = "force-dynamic";
@@ -69,44 +68,6 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
   });
 
   const isAdmin = isAdminEmail(user.email);
-
-  // Игровой профиль: он есть не у всех — только у тех, кто хотя бы раз зашёл
-  // в игру. Сезонный результат считаем здесь же, чтобы карточка отвечала на
-  // вопрос «как у него дела прямо сейчас», а не только «сколько всего».
-  const gamePlayer = await prisma.gamePlayer.findUnique({
-    where: { userId: id },
-    select: {
-      nickname: true,
-      rankKey: true,
-      prestige: true,
-      level: true,
-      equity: true,
-      peakEquity: true,
-      contractsPassed: true,
-      bestContractPct: true,
-      reliability: true,
-      activeStyle: true,
-      gameDay: true,
-      pendingPayout: true,
-      isPublic: true,
-      mutedUntil: true,
-      fundName: true,
-      lastSyncAt: true,
-      seasonStartEquity: true,
-    },
-  });
-
-  const gameCard = gamePlayer
-    ? {
-        ...gamePlayer,
-        mutedUntil: gamePlayer.mutedUntil?.getTime() ?? null,
-        lastSyncAt: gamePlayer.lastSyncAt?.toISOString() ?? null,
-        seasonReturnPct:
-          gamePlayer.seasonStartEquity && gamePlayer.seasonStartEquity > 0
-            ? ((gamePlayer.equity - gamePlayer.seasonStartEquity) / gamePlayer.seasonStartEquity) * 100
-            : null,
-      }
-    : null;
 
   return (
     <div className="p-6 md:p-8 max-w-5xl">
@@ -180,11 +141,6 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
 
               </>
             ),
-          },
-          {
-            id: "game",
-            label: t("admin.userDetail.tab.game"),
-            content: <PlayerGameCard userId={user.id} player={gameCard} />,
           },
           {
             id: "accounts",

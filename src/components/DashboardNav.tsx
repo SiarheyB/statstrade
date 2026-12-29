@@ -1,8 +1,9 @@
 "use client";
 
+import { startVisiblePolling } from "@/lib/visiblePolling";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import {
   BarChart3,
   LayoutDashboard,
@@ -30,7 +31,6 @@ import {
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
-  Gamepad2,
 } from "lucide-react";
 import clsx from "clsx";
 import { useI18n } from "@/lib/i18n/provider";
@@ -78,7 +78,6 @@ const SERVICE_CHILDREN = [
   // "forexPublicAccess" выключен (админ видит раздел в любом случае).
   { href: "/dashboard/forex", key: "nav.forex", icon: TrendingUp, featureKey: "forex", userOnlyFeatureKey: "forexPublicAccess" },
   { href: "/dashboard/settings/risk", key: "nav.risk", icon: ShieldAlert },
-  { href: "/dashboard/game", key: "nav.game", icon: Gamepad2, featureKey: "game", userOnlyFeatureKey: "gamePublicAccess" },
 ];
 
 function isServiceRoute(pathname: string): boolean {
@@ -87,8 +86,7 @@ function isServiceRoute(pathname: string): boolean {
     pathname.startsWith("/dashboard/forex") ||
     pathname.startsWith("/dashboard/orderflow") ||
     pathname.startsWith("/dashboard/recommendations") ||
-    pathname.startsWith("/dashboard/settings/risk") ||
-    pathname.startsWith("/dashboard/game")
+    pathname.startsWith("/dashboard/settings/risk")
   );
 }
 
@@ -105,12 +103,11 @@ const SETTINGS_CHILDREN = [
 // скрыт — пункт пропадает у всех вне зависимости от userOnlyFeatureKey.
 function isNavItemVisible(
   item: { featureKey?: string; userOnlyFeatureKey?: string },
-  hiddenFeatures: Set<string>,
-  hiddenForUsersOnly: Set<string>,
+  hiddenFeatures: readonly string[],
   isAdmin: boolean,
 ): boolean {
-  if (item.featureKey && hiddenFeatures.has(item.featureKey)) return false;
-  if (item.userOnlyFeatureKey && !isAdmin && hiddenForUsersOnly.has(item.userOnlyFeatureKey)) return false;
+  if (item.featureKey && hiddenFeatures.includes(item.featureKey)) return false;
+  if (item.userOnlyFeatureKey && !isAdmin && hiddenFeatures.includes(item.userOnlyFeatureKey)) return false;
   return true;
 }
 
@@ -124,57 +121,24 @@ export default function DashboardNav({
   email,
   isAdmin = false,
   demo = false,
+  disabledFeatures = [],
 }: {
   email: string;
   isAdmin?: boolean;
   /** Демо-сессия: закрытые разделы прячем (доступ к ним рубит middleware). */
   demo?: boolean;
+  disabledFeatures?: string[];
 }) {
   const pathname = usePathname();
-  const router = useRouter();
   const { t } = useI18n();
   const [open, setOpen] = useState(() => isSettingsRoute(pathname));
   const [newsOpen, setNewsOpen] = useState(() => isNewsRoute(pathname));
   const [serviceOpen, setServiceOpen] = useState(() => isServiceRoute(pathname));
-  const { collapsed, toggle } = useSidebar();
+  const { collapsed: desktopCollapsed, toggle } = useSidebar();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const collapsed = desktopCollapsed && !mobileOpen;
   const [supportUnread, setSupportUnread] = useState(0);
   const [errorsUnread, setErrorsUnread] = useState(0);
-  // Скрываем пункты, привязанные к отключённой в /admin/features фиче.
-  // Оптимистично показываем, пока не пришёл ответ — не мигает при обычном on.
-  // featureKey — скрыт для ВСЕХ (включая админа); userOnlyFeatureKey — скрыт
-  // только для не-админов (см. SERVICE_CHILDREN.forex выше).
-  const [hiddenFeatures, setHiddenFeatures] = useState<Set<string>>(new Set());
-  const [hiddenForUsersOnly, setHiddenForUsersOnly] = useState<Set<string>>(new Set());
-
-  useEffect(() => {
-    // NEWS_CHILDREN тоже: у «Новостей» и «Календаря» есть featureKey, и без
-    // этой группы ключ не попал бы в опрос — пункт остался бы виден при
-    // выключенной фиче.
-    const allItems = [...LINKS, ...SERVICE_CHILDREN, ...NEWS_CHILDREN];
-    const keys = Array.from(new Set(
-      allItems.map((l) => ("featureKey" in l ? l.featureKey : null)).filter((k): k is string => !!k),
-    ));
-    const userOnlyKeys = Array.from(new Set(
-      allItems.map((l) => ("userOnlyFeatureKey" in l ? l.userOnlyFeatureKey : null)).filter((k): k is string => !!k),
-    ));
-    let alive = true;
-    const fetchDisabled = (keys: string[]) =>
-      Promise.all(
-        keys.map((key) =>
-          fetch(`/api/features?key=${key}`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((j) => ({ key, enabled: j?.value?.enabled ?? true })),
-        ),
-      ).then((results) => new Set(results.filter((r) => !r.enabled).map((r) => r.key as string)));
-
-    fetchDisabled(keys).then((s) => alive && setHiddenFeatures(s));
-    fetchDisabled(userOnlyKeys).then((s) => alive && setHiddenForUsersOnly(s));
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   useEffect(() => {
     if (!isAdmin) return;
     let alive = true;
@@ -190,64 +154,52 @@ export default function DashboardNav({
         // тихо игнорируем — это лишь индикатор
       }
     };
-    poll();
-    const iv = setInterval(poll, SUPPORT_POLL_MS);
+    const stop = startVisiblePolling(poll, SUPPORT_POLL_MS);
     return () => {
       alive = false;
-      clearInterval(iv);
+      stop();
     };
   }, [isAdmin]);
-
-  async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    router.push("/login");
-    router.refresh();
-  }
 
   // Пункты групп после всех фильтров: если в демо от группы ничего не
   // осталось, прячем и её заголовок — пустой раскрывающийся «Сервис» выглядит
   // как поломка.
   const visibleService = SERVICE_CHILDREN.filter(
-    (c) => isNavItemVisible(c, hiddenFeatures, hiddenForUsersOnly, isAdmin) && !(demo && isDemoBlocked(c.href)),
+    (c) => isNavItemVisible(c, disabledFeatures, isAdmin) && !(demo && isDemoBlocked(c.href)),
   );
   const visibleNews = NEWS_CHILDREN.filter(
-    (c) => isNavItemVisible(c, hiddenFeatures, hiddenForUsersOnly, isAdmin) && !(demo && isDemoBlocked(c.href)),
+    (c) => isNavItemVisible(c, disabledFeatures, isAdmin) && !(demo && isDemoBlocked(c.href)),
   );
   const visibleSettings = SETTINGS_CHILDREN.filter((c) => !(demo && isDemoBlocked(c.href)));
 
   const childActive = (href: string) =>
     href === "/dashboard/settings" ? pathname === "/dashboard/settings" : pathname.startsWith(href);
 
-  const body = (onNavigate: () => void) => (
+  const onNavigate = () => setMobileOpen(false);
+  const body = (
     <>
       <div className={clsx("flex items-center shrink-0 border-b border-border", collapsed ? "flex-col h-auto py-2 gap-1" : "h-16 px-3 gap-2")}>
-        {collapsed ? (
-          <>
-            <button
-              onClick={toggle}
-              className="p-1.5 text-muted hover:text-fg transition"
-              aria-label="expand sidebar"
-            >
-              <PanelLeftOpen size={18} />
-            </button>
-            {!demo && <NotificationBell collapsed />}
-          </>
-        ) : (
+        {!collapsed && (
           <>
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-accent/15 text-accent shrink-0">
               <BarChart3 size={18} />
             </span>
             <span className="font-semibold">TradeStats</span>
             <div className="flex-1" />
-            {!demo && <NotificationBell />}
-            <button
-              onClick={toggle}
-              className="p-1.5 text-muted hover:text-fg transition shrink-0"
-              aria-label="collapse sidebar"
-            >
-              <PanelLeftClose size={16} />
-            </button>
           </>
+        )}
+        {!demo && <NotificationBell collapsed={collapsed} />}
+        <button
+          onClick={toggle}
+          className={clsx("hidden md:block p-1.5 text-muted hover:text-fg transition shrink-0", collapsed && "order-first")}
+          aria-label={collapsed ? "expand sidebar" : "collapse sidebar"}
+        >
+          {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={16} />}
+        </button>
+        {mobileOpen && (
+          <button onClick={onNavigate} className="md:hidden p-1.5 text-faint hover:text-fg" aria-label="close menu">
+            <X size={18} />
+          </button>
         )}
       </div>
 
@@ -294,7 +246,7 @@ export default function DashboardNav({
         )}
 
         {LINKS.filter(
-          (l) => isNavItemVisible(l, hiddenFeatures, hiddenForUsersOnly, isAdmin) && !(demo && isDemoBlocked(l.href)),
+          (l) => isNavItemVisible(l, disabledFeatures, isAdmin) && !(demo && isDemoBlocked(l.href)),
         ).map((l) => {
           const active =
             l.href === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(l.href);
@@ -423,17 +375,16 @@ export default function DashboardNav({
         )}
         {!demo && <SupportButton onOpen={onNavigate} collapsed={collapsed} />}
         <DonateButton onOpen={onNavigate} collapsed={collapsed} />
-        <button
-          onClick={() => {
-            onNavigate();
-            logout();
-          }}
-          className={clsx("flex w-full items-center py-2 rounded-lg text-sm text-muted hover:text-loss hover:bg-surface-2 transition", collapsed ? "px-1.5 gap-0" : "px-3 gap-3")}
-          title={collapsed ? t("nav.logout") : undefined}
-        >
-          <LogOut size={18} />
-          <span className={clsx("transition-opacity duration-300", collapsed ? "opacity-0 w-0 overflow-hidden" : "")}>{t("nav.logout")}</span>
-        </button>
+        <form action="/api/auth/logout" method="post">
+          <button
+            type="submit"
+            className={clsx("flex w-full items-center py-2 rounded-lg text-sm text-muted hover:text-loss hover:bg-surface-2 transition", collapsed ? "px-1.5 gap-0" : "px-3 gap-3")}
+            title={collapsed ? t("nav.logout") : undefined}
+          >
+            <LogOut size={18} />
+            <span className={clsx("transition-opacity duration-300", collapsed ? "opacity-0 w-0 overflow-hidden" : "")}>{t("nav.logout")}</span>
+          </button>
+        </form>
       </div>
     </>
   );
@@ -446,6 +397,8 @@ export default function DashboardNav({
           onClick={() => setMobileOpen(true)}
           className="p-1.5 -ml-1.5 text-muted hover:text-fg"
           aria-label="menu"
+          aria-expanded={mobileOpen}
+          aria-controls="dashboard-sidebar"
         >
           <Menu size={20} />
         </button>
@@ -457,30 +410,21 @@ export default function DashboardNav({
         </span>
       </div>
 
-      {/* Desktop sidebar */}
-      <aside className={clsx(
-          "hidden md:flex shrink-0 border-r border-border glass-panel flex-col h-screen sticky top-0 z-50 transition-[width] duration-300 ease-premium overflow-hidden",
-          collapsed ? "w-14" : "w-60",
-        )}>
-        {body(() => {})}
+      {/* Одна панель для обеих ширин: открытие меню не создаёт второй
+          колокольчик, опрос поддержки или экземпляр модального окна. */}
+      {mobileOpen && <div className="md:hidden fixed inset-0 z-40 bg-black/50" onClick={onNavigate} />}
+      <aside
+        id="dashboard-sidebar"
+        className={clsx(
+          "fixed inset-y-0 left-0 z-50 flex-col shrink-0 w-64 max-w-[80%] max-md:bg-bg border-r border-border",
+          "md:sticky md:bottom-auto md:flex md:h-screen md:max-w-none md:overflow-hidden md:transition-[width] md:duration-300 md:ease-premium",
+          "md:before:absolute md:before:inset-0 md:before:-z-10 md:before:glass-panel",
+          mobileOpen ? "flex" : "hidden",
+          collapsed ? "md:w-14" : "md:w-60",
+        )}
+      >
+        {body}
       </aside>
-
-      {/* Mobile drawer */}
-      {mobileOpen && (
-        <div className="md:hidden fixed inset-0 z-50">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 w-64 max-w-[80%] bg-bg border-r border-border flex flex-col">
-            <button
-              onClick={() => setMobileOpen(false)}
-              className="absolute top-4 right-3 z-10 text-faint hover:text-fg"
-              aria-label="close menu"
-            >
-              <X size={18} />
-            </button>
-            {body(() => setMobileOpen(false))}
-          </aside>
-        </div>
-      )}
     </>
   );
 }

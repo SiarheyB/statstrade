@@ -62,7 +62,7 @@ const isMt = (s: string) => s === "mt4" || s === "mt5";
 // dashboard pages (the loop no longer dies when the accounts page unmounts).
 // Also runs a lightweight client-side scheduler that kicks off due auto-syncs
 // (and resumes interrupted scans) while any dashboard page is open.
-export default function SyncProvider({ children }: { children: React.ReactNode }) {
+export default function SyncProvider({ children, autoSync = true }: { children: React.ReactNode; autoSync?: boolean }) {
   const { t } = useI18n();
   const [progress, setProgress] = useState<Record<string, SyncProg>>({});
   const [importing, setImporting] = useState<Record<string, ImportProg>>({});
@@ -201,7 +201,7 @@ export default function SyncProvider({ children }: { children: React.ReactNode }
   );
 
   const syncAll = useCallback(async () => {
-    const res = await fetch("/api/accounts");
+    const res = await fetch("/api/accounts?sync=1");
     if (!res.ok) return;
     const accs = (await res.json()) as SyncAccount[];
     const ids = accs.filter((a) => !isMt(a.source)).map((a) => a.id);
@@ -212,7 +212,9 @@ export default function SyncProvider({ children }: { children: React.ReactNode }
   // was already in progress and start due auto-syncs at their configured
   // interval (the server cron can't fire often enough on its own).
   useEffect(() => {
+    if (!autoSync) return;
     let cancelled = false;
+    let pending = false;
     // Видели ли на прошлом тике незаконченный скан. Пока он идёт, тик — это не
     // опрос, а ДВИГАТЕЛЬ: сканирование биржи идёт порциями, и каждый чанк
     // запускает именно он (см. syncStatus === "syncing" ниже). Если глушить
@@ -227,11 +229,13 @@ export default function SyncProvider({ children }: { children: React.ReactNode }
       // Просроченный авто-синк от этого не теряется: он определяется по
       // lastSyncAt, и следующий тик после возврата его поднимет.
       // Исключение — незаконченный скан: его надо доводить до конца.
-      if (document.hidden && !scanInProgress) return;
+      if (pending || (document.hidden && !scanInProgress)) return;
+      pending = true;
       try {
-        const res = await fetch("/api/accounts");
+        const res = await fetch("/api/accounts?sync=1");
         if (!res.ok || cancelled) return;
         const accs = (await res.json()) as SyncAccount[];
+        if (cancelled) return;
         const now = Date.now();
         scanInProgress = accs.some((a) => !isMt(a.source) && a.syncStatus === "syncing");
         for (const a of accs) {
@@ -244,6 +248,8 @@ export default function SyncProvider({ children }: { children: React.ReactNode }
         }
       } catch {
         // ignore — retried on the next tick
+      } finally {
+        pending = false;
       }
     }
     void tick();
@@ -252,7 +258,7 @@ export default function SyncProvider({ children }: { children: React.ReactNode }
       cancelled = true;
       clearInterval(iv);
     };
-  }, [syncAccount]);
+  }, [syncAccount, autoSync]);
 
   // Переход между страницами дашборда импорт переживает (провайдер живёт в
   // layout), а вот перезагрузка или закрытие вкладки его оборвёт — на этот

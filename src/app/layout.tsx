@@ -6,6 +6,7 @@ import { pageMetadata, siteJsonLd, SEO_PAGES } from "@/lib/seo";
 import { I18nProvider } from "@/lib/i18n/provider";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import TrafficBeacon from "@/components/TrafficBeacon";
+import InstantTooltips from "@/components/InstantTooltips";
 import "./globals.css";
 
 // Manrope — premium modern grotesk with full Cyrillic support (the UI is
@@ -52,6 +53,7 @@ export default async function RootLayout({
         <ThemeProvider theme={theme}>
           <I18nProvider locale={locale} timezone={timezone}>{children}</I18nProvider>
         </ThemeProvider>
+        <InstantTooltips />
         {/* Счётчик посещаемости, см. components/TrafficBeacon.tsx */}
         <TrafficBeacon />
       </body>

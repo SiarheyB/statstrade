@@ -1,5 +1,6 @@
 "use client";
 
+import { startVisiblePolling } from "@/lib/visiblePolling";
 import { useEffect, useState } from "react";
 import { Radio } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
@@ -29,10 +30,10 @@ export default function TrafficLive({ initial }: { initial: Live }) {
         // сеть моргнула — покажем прошлые цифры
       }
     };
-    const iv = setInterval(poll, POLL_MS);
+    const stop = startVisiblePolling(poll, POLL_MS, false);
     return () => {
       alive = false;
-      clearInterval(iv);
+      stop();
     };
   }, []);
 

@@ -3,19 +3,10 @@ import { SignJWT, jwtVerify } from "jose";
 import { isDemoBlocked } from "@/lib/demoAccess";
 import { trackVisit } from "@/lib/traffic/track";
 import { isScannerPath } from "@/lib/traffic/bots";
+import { COOKIE_NAME, LOGGED_OUT, SESSION_MAX_AGE_SECONDS, sessionOptions } from "@/lib/sessionCookies";
 
-const COOKIE_NAME = "ts_session";
-
-// Таймаут по неактивности: срок жизни JWT — 5 часов, но на каждом
-// аутентифицированном запросе (см. matcher ниже — включает /api/:path*,
-// иначе фоновые запросы с открытой вкладки не продлевали бы сессию) мы
-// перевыпускаем cookie с новым exp — "скользящее окно". Активный
-// пользователь никогда не разлогинивается сам по себе; бездействующий
-// 5+ часов — да, следующий запрос получит просроченный JWT.
-// ВАЖНО: то же значение задано в lib/auth.ts (MAX_AGE_SECONDS) — держать в
-// синхроне вручную, импортировать оттуда нельзя (тянет bcrypt, нативный
-// аддон, несовместим с edge-рантаймом middleware).
-const SESSION_MAX_AGE_SECONDS = 60 * 60 * 5; // 5 hours
+// Скользящее окно с точностью до минуты. Не подписываем JWT на каждый опрос.
+const RENEW_AFTER_SECONDS = 60;
 
 // Методы, не меняющие состояние: их демо-сессии разрешены.
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -25,10 +16,10 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 // «/api/demo» — вход в демо: если демо-cookie уже стоит (повторный клик по
 // кнопке на лендинге, старая сессия в браузере), запрос обязан пройти, иначе
 // вместо дашборда пользователь видит 403 «изменения недоступны».
-const LOGOUT_PATHS = new Set(["/api/demo/exit", "/api/auth/logout"]);
+const SESSION_MUTATIONS = new Set(["/api/demo", "/api/demo/exit", "/api/account/delete"]);
 const DEMO_ALLOWED_MUTATIONS = new Set(["/api/demo", "/api/demo/exit", "/api/auth/logout"]);
 
-type SessionClaims = { userId: string; email: string; v?: number; demo?: boolean };
+type SessionClaims = { userId: string; email: string; v?: number; demo?: boolean; iat?: number };
 
 async function verifySessionClaims(
   token: string | undefined,
@@ -41,6 +32,7 @@ async function verifySessionClaims(
       return {
         userId: payload.userId,
         email: payload.email,
+        iat: payload.iat,
         v: typeof payload.v === "number" ? payload.v : 0,
         demo: payload.demo === true,
       };
@@ -78,9 +70,9 @@ export async function middleware(req: NextRequest, event: NextFetchEvent) {
 
 async function handle(req: NextRequest): Promise<{ res: NextResponse; claims: SessionClaims | null }> {
   const { pathname } = req.nextUrl;
-  const token = req.cookies.get(COOKIE_NAME)?.value;
+  const token = req.cookies.get(LOGGED_OUT)?.value ? undefined : req.cookies.get(COOKIE_NAME)?.value;
   const secretStr = process.env.JWT_SECRET;
-  const secret = secretStr ? new TextEncoder().encode(secretStr) : null;
+  const secret = token && secretStr ? new TextEncoder().encode(secretStr) : null;
   const claims = secret ? await verifySessionClaims(token, secret) : null;
   const valid = !!claims;
 
@@ -143,15 +135,10 @@ async function handle(req: NextRequest): Promise<{ res: NextResponse; claims: Se
 
   const res = NextResponse.next();
 
-  // Скользящее продление: любой запрос с валидным токеном сбрасывает счётчик
-  // бездействия. tokenVersion (отзыв при удалении/смене пароля) здесь не
-  // проверяется — это лёгкая edge-проверка только подписи/exp; полноценная
-  // DB-backed проверка (см. lib/auth.ts:getSession) всё равно происходит на
-  // каждой странице /dashboard и /admin, так что продление истёкшего по
-  // tokenVersion токена никого не пускает дальше него.
-  // Продление НЕ делаем на запросах выхода: иначе middleware переставил бы
-  // свежую cookie поверх той, что роут только что снял, и выйти было бы нельзя.
-  if (valid && claims && secret && !LOGOUT_PATHS.has(pathname)) {
+  // Вход, выход и смена пароля сами управляют cookie на ответе.
+  if (claims && secret && !pathname.startsWith("/api/auth/") && !SESSION_MUTATIONS.has(pathname)
+    && !req.headers.has("next-router-prefetch") && req.headers.get("purpose") !== "prefetch"
+    && Date.now() / 1000 - (claims.iat ?? 0) >= RENEW_AFTER_SECONDS) {
     const fresh = await new SignJWT({
       userId: claims.userId,
       email: claims.email,
@@ -162,13 +149,7 @@ async function handle(req: NextRequest): Promise<{ res: NextResponse; claims: Se
       .setIssuedAt()
       .setExpirationTime(`${SESSION_MAX_AGE_SECONDS}s`)
       .sign(secret);
-    res.cookies.set(COOKIE_NAME, fresh, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: SESSION_MAX_AGE_SECONDS,
-    });
+    res.cookies.set(COOKIE_NAME, fresh, sessionOptions);
   }
 
   return { res, claims };

@@ -15,7 +15,8 @@ import { createOkxBook } from "./okx.mjs";
 import { createTradeFeed } from "./trades.mjs";
 import { prunePartitionedTables } from "./prune.mjs";
 import { rollupCascade as runCascade } from "./cascade.mjs";
-import { flushOne, withTx as withTxPool, insertChunked } from "./flush.mjs";
+import { flushOne, withTx as withTxPool, insertChunked, startMinuteFlush } from "./flush.mjs";
+import { createDepth } from "./depth.mjs";
 // pool один на модуль — прибиваем его к withTx, чтобы вызовы не таскали аргумент.
 const withTx = (fn) => withTxPool(pool, fn);
 
@@ -76,6 +77,7 @@ function bearerOk(header, token) {
 }
 
 const pool = new pg.Pool({ connectionString: cfg.databaseUrl, max: 4 });
+const depth = createDepth(pool, cfg.snapshotMs);
 const RUN_MS = Number(process.env.RUN_MS ?? 0);
 
 // === Свечи (OHLCV) ===
@@ -475,10 +477,11 @@ for (const exchange of cfg.exchanges) {
   }
 }
 
-function binSide(map, lo, hi, binSize) {
+function binSide(map, lo, hi, binSize, observe) {
   const acc = new Map();
   for (const [p, q] of map) {
     const price = Number(p);
+    if (observe) observe(price, q);
     if (price < lo || price > hi) continue;
     const center = Math.round(price / binSize) * binSize;
     acc.set(center, (acc.get(center) ?? 0) + q);
@@ -508,8 +511,10 @@ function rowsForFeed(feed, t) {
   const mid = (bb.price + ba.price) / 2;
   const lo = mid * (1 - cfg.depthPct);
   const hi = mid * (1 + cfg.depthPct);
-  const bidBins = binSide(book.bids, lo, hi, binSize);
-  const askBins = binSide(book.asks, lo, hi, binSize);
+  const sample = depth.start(feed, +t, bb.price, ba.price);
+  const bidBins = binSide(book.bids, lo, hi, binSize, sample?.bid);
+  const askBins = binSide(book.asks, lo, hi, binSize, sample?.ask);
+  sample?.finish();
   const centers = new Set([...bidBins.keys(), ...askBins.keys()]);
   const out = [];
   for (const c of centers) {
@@ -641,6 +646,7 @@ async function flushTradeRollup(curBucket) {
 async function flushRollup(now) {
   const curBucket = Math.floor(now.getTime() / 60_000) * 60_000;
   await flushTradeRollup(curBucket);
+  await depth.flush(curBucket);
   await flushFootprintRollup(now);
   for (const [key, e] of rollup) {
     if (e.bucketMs >= curBucket) continue;
@@ -674,28 +680,6 @@ async function flushRollup(now) {
       }),
     );
   }
-}
-
-// Асинхронный «beat» для flush rollup — не блокирует запись снапшотов.
-// flushRollup сбрасывает бакет, только когда его минута уже завершилась —
-// при интервале 1000мс это означало 60 холостых вызовов в минуту (лишняя,
-// хоть и дешёвая, постоянная нагрузка на слабом сервере). Вместо этого
-// планируем один вызов сразу после границы минуты + небольшой запас, чтобы
-// последние снапшоты той минуты успели попасть в accumulateRollup.
-function startRollupFlushBeat() {
-  const FLUSH_INTERVAL_MS = 60_000;
-  const FLUSH_OFFSET_MS = 1_000;
-  const run = () => {
-    flushRollup(new Date()).catch(err => console.error(`[rollup-beat] ошибка: ${err.message}`));
-  };
-  const state = { timer: null };
-  const now = Date.now();
-  const firstRunAt = Math.ceil((now + 1) / FLUSH_INTERVAL_MS) * FLUSH_INTERVAL_MS + FLUSH_OFFSET_MS;
-  state.timer = setTimeout(() => {
-    run();
-    state.timer = setInterval(run, FLUSH_INTERVAL_MS);
-  }, firstRunAt - now);
-  return state;
 }
 
 // Последний снапшот стакана — одна строка на (symbol, exchange), перезаписывается
@@ -784,7 +768,8 @@ async function writeSnapshotOnce() {
   const fpRows = [];
   const bigRows = [];
   for (const tf of tradeFeeds) {
-    const { buyVol, sellVol, count, footprint, big } = tf.trades.drain();
+    const { buyVol, sellVol, count, tradeDelta, footprint, big } = tf.trades.drain();
+    depth.trades(tf, +t, count, tradeDelta);
     const m = metricFor(`${tf.exchange}:${tf.symbol}`);
     if (buyVol !== 0 || sellVol !== 0) {
       tRows.push([tf.symbol, tf.exchange, t, buyVol, sellVol, count]);
@@ -856,7 +841,7 @@ async function writeSnapshotOnce() {
   }
 
   // flushRollup здесь НЕ вызываем: его гоняет собственный таймер сразу после
-  // границы минуты (startRollupFlushBeat). Вызов отсюда сводил на нет смысл
+  // границы минуты (startMinuteFlush). Вызов отсюда сводил на нет смысл
   // того таймера — сброс всё равно шёл каждые SNAPSHOT_MS, причём внутри
   // критического пути записи снапшотов.
 
@@ -1034,6 +1019,8 @@ async function pruneOld() {
   }
   pruneBusy = true;
   try {
+    await depth.prune()
+      .catch(err => console.error("[prune] depth:", err.message));
     for (const tbl of PARTITIONED_TABLES) {
       await pool.query(`SELECT ob_ensure_partitions($1, 7)`, [tbl]);
     }
@@ -1251,7 +1238,6 @@ const server = http.createServer(async (req, res) => {
     res.end();
   }
 });
-server.listen(cfg.port, () => console.log(`[health] http://0.0.0.0:${cfg.port}/health`));
 
 // Запуск коллектора — только если файл исполняется напрямую (node index.mjs),
 // а не импортируется в юнит-тесты. Проверка: import.meta.url совпадает с
@@ -1430,6 +1416,7 @@ async function backfillFootprintRollup() {
 }
 
 if (isMain) {
+server.listen(cfg.port, () => console.log(`[health] http://0.0.0.0:${cfg.port}/health`));
 console.log(
   `[start] collector feeds=${feeds.length} (${feeds.map((f) => `${f.exchange}:${f.symbol}`).join(", ")}) ` +
     `bin=$${cfg.binSize} snapshot=${cfg.snapshotMs}ms depth=±${cfg.depthPct * 100}% ` +
@@ -1445,7 +1432,7 @@ loadCollectorConfig();
 const configTimer = setInterval(loadCollectorConfig, 30_000);
 
 const writeTimer = setInterval(writeSnapshot, cfg.snapshotMs);
-const flushTimer = startRollupFlushBeat();
+const stopFlush = startMinuteFlush(flushRollup);
 const pruneTimer = setInterval(pruneOld, 3600_000);
 // Каскад агрегатов. Раз в 5 минут: свежий час подхватывается быстро, а на
 // исторической глубине прогоны идут порциями, пока каскад не догонит минутный
@@ -1479,7 +1466,7 @@ if (cfg.scanAllUsdtPairs) {
 
 async function shutdown() {
   clearInterval(writeTimer);
-  clearInterval(flushTimer.timer);
+  stopFlush();
   clearInterval(pruneTimer);
   clearInterval(cascadeTimer);
   clearInterval(vacuumTimer);

@@ -1,7 +1,46 @@
 import { describe, it, expect, vi } from "vitest";
-import { flushOne, withTx, insertChunked, MAX_BIND_PARAMS, FLUSH_MAX_ATTEMPTS } from "../flush.mjs";
+import { flushOne, withTx, insertChunked, MAX_BIND_PARAMS, FLUSH_MAX_ATTEMPTS, startMinuteFlush } from "../flush.mjs";
 
 const silent = { error: () => {}, warn: () => {}, log: () => {} };
+
+describe("collector/flush — минутный таймер", () => {
+  it("возвращается к :01 после задержки компьютера и останавливается без новых вызовов", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(30_000);
+      const times = [];
+      const stop = startMinuteFlush(async (now) => { times.push(+now); });
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(times).toEqual([61_000]);
+      vi.setSystemTime(86_000);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(times).toEqual([61_000,146_000]);
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(times).toEqual([61_000,146_000,181_000]);
+      stop();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(times).toHaveLength(3);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("не запускает вторую запись параллельно с долгой и не перезапускается после остановки", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      let finish;
+      const pending = new Promise((resolve) => { finish = resolve; });
+      const write = vi.fn(() => pending);
+      const stop = startMinuteFlush(write);
+      await vi.advanceTimersByTimeAsync(125_000);
+      expect(write).toHaveBeenCalledTimes(1);
+      stop();
+      finish();
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+});
 
 describe("collector/flush — flushOne", () => {
   it("убирает бакет из памяти только ПОСЛЕ успешной записи", async () => {

@@ -344,7 +344,7 @@ function PurgeHistory() {
   async function purge(beforeIso: string) {
     if (!beforeIso) return;
     const human = new Date(beforeIso).toLocaleString("ru-RU");
-    if (!confirm(`Удалить всю историю карты ордеров старше ${human}? Действие необратимо.`)) return;
+    if (!confirm(`Удалить историю карты ордеров, включая глубину Z-score, старше ${human}? Действие необратимо.`)) return;
     setBusy(true);
     setResult(null);
     try {
@@ -371,8 +371,8 @@ function PurgeHistory() {
     <section>
       <h2 className="text-lg font-medium">Очистка истории карты ордеров</h2>
       <p className="mt-1 text-sm text-muted">
-        Автоочистки истории (rollup, сделки, футпринт, крупные сделки) нет — она копится, пока диск позволяет.
-        Здесь можно удалить старые данные вручную. Сырые снапшоты чистятся коллектором по ретеншену отдельно.
+        Очистка затрагивает снимки стакана, сделки, футпринт, крупные сделки, минутные агрегаты стакана
+        и глубину Z-score. Коллектор автоматически хранит глубину за последние 10 дней. Свечи очищаются отдельно.
       </p>
       <div className="mt-2 text-xs text-faint">
         Данные в БД: с <b className="text-fg">{fmt(range.oldest)}</b> по <b className="text-fg">{fmt(range.newest)}</b>

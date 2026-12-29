@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { getAuthUser, unauthorized, badRequest, serverError } from "@/lib/api";
+import { getAuthUser, unauthorized, forbidden, badRequest, serverError } from "@/lib/api";
+import { getFeatureConfig } from "@/lib/featureConfig";
+import { indicatorSettings } from "@/lib/orderflowSettings";
 import { orderflowAccessError } from "@/lib/orderflowAccess";
 import { computeImbalance, computeSpeedOfTape } from "@/lib/orderflow";
 import { createRouteCache } from "@/lib/routeCache";
@@ -27,6 +29,11 @@ export async function GET(req: Request) {
   if (!user) return unauthorized();
   const denied = await orderflowAccessError();
   if (denied) return denied;
+  const { enabled, ...config } = await getFeatureConfig("imbalanceIndicator");
+  if (!enabled) return forbidden("Дисбаланс отключён администратором.");
+  const schema = indicatorSettings.imbalanceIndicator;
+  const { highImbalanceThreshold: high, lowImbalanceThreshold: low, speedWindowMs } =
+    schema.safeParse(config).data ?? schema.parse({});
 
   const url = new URL(req.url);
   const symbol = (url.searchParams.get("symbol") ?? "BTCUSDT").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -45,15 +52,15 @@ export async function GET(req: Request) {
   }
 
   // Проверка кэша.
-  const cacheKey = `${symbol}:${exchange}:${periodKey}`;
+  const cacheKey = [symbol, exchange, periodKey, high, low, speedWindowMs].join(":");
   try {
     const data = await cache.fetch(cacheKey, async () => {
       const toMs = Date.now();
       const fromMs = toMs - periodMs;
 
       const [imbalance, speedOfTape] = await Promise.all([
-        computeImbalance(symbol, exchange, fromMs, toMs),
-        computeSpeedOfTape(symbol, exchange, fromMs, toMs),
+        computeImbalance(symbol, exchange, fromMs, toMs, 240, { high, low }),
+        computeSpeedOfTape(symbol, exchange, fromMs, toMs, speedWindowMs),
       ]);
 
       return {

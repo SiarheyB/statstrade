@@ -28,6 +28,16 @@ describe('FeatureConfigGroup', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows the validation message if an indicator cannot be saved', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(Response.json({features:makeRows()}))
+      .mockResolvedValueOnce(Response.json({error:'Проверьте диапазон'}, {status:400})));
+    render(<FeatureConfigGroup keys={['exitEfficiency']} />);
+    fireEvent.click(await screen.findByText('Сохранить'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Проверьте диапазон');
+    expect(screen.queryByText('Сохранено')).toBeNull();
+  });
+
   it('shows loading state before rows arrive', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
     render(<FeatureConfigGroup keys={['exitEfficiency']} />);

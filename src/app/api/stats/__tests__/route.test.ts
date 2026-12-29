@@ -12,8 +12,7 @@ vi.mock("@/lib/analytics/materialize", () => ({
 }));
 
 vi.mock("@/lib/statsCache", () => ({
-  getCached: vi.fn().mockReturnValue(undefined),
-  setCached: vi.fn(),
+  getOrLoadStats: (_key: string, load: () => Promise<unknown>) => load(),
   statsVersion: vi.fn().mockReturnValue(1),
 }));
 
@@ -82,6 +81,11 @@ describe("GET /api/stats", () => {
     // Массива сделок в ответе больше нет — только метрики и словари.
     expect(body.trades).toBeUndefined();
     expect(body.metrics).toBeDefined();
+    const query = mockPrisma.tradeAnnotation.findMany.mock.calls.at(-1)![0];
+    expect(query.select).toEqual({
+      tradeKey: true, entryPoint: true, entryType: true, mistake: true,
+      pattern: true, stopLoss: true, breakeven: true,
+    });
   });
 
   it("returns 500 when a prisma query fails", async () => {

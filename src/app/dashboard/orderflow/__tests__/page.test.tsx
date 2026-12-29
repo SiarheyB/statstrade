@@ -3,13 +3,15 @@ import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom';
 import OrderflowPage from '@/app/dashboard/orderflow/page';
 import { pickOption } from '@/test/selectHelpers';
+import { useTheme } from '@/components/ThemeProvider';
+import InstantTooltips from '@/components/InstantTooltips';
 
 vi.mock('@/lib/i18n/provider', () => ({
   useI18n: () => ({ t: (k: string) => k, timezone: 'auto', locale: 'ru' }),
 }));
 
 vi.mock('@/components/ThemeProvider', () => ({
-  useTheme: () => ({ theme: 'dark', setTheme: vi.fn() }),
+  useTheme: vi.fn(() => ({ theme: 'dark', setTheme: vi.fn() })),
 }));
 
 function makeCandles(n: number, stepMs = 60000, base = 100) {
@@ -100,6 +102,17 @@ const MAIN_DATA = {
 };
 
 function routerFetch(url: string) {
+  const minute = CANDLES.at(-1)!.t;
+  if (url.startsWith('/api/orderflow/depth?')) {
+    const q = new URL(url, location.origin).searchParams;
+    return Promise.resolve(Response.json({
+      symbol: q.get('symbol'), interval: q.get('interval'), minute, profileAt: minute,
+      panels: ['binance-futures', 'binance-spot'].map(exchange => ({
+        exchange, bars: [{ t: minute, price: [100,101,99,100], levels: Array(14).fill(10), mask: 16383,
+          z: [4, ...Array(13).fill(null)], history: 30, tradeDelta: -4, flow: [10, 6, 16] }],
+      })),
+    }));
+  }
   if (url.includes('/api/orderflow/meta')) {
     return Promise.resolve({ ok: true, json: () => Promise.resolve({ symbols: ['BTCUSDT', 'ETHUSDT'], exchanges: ['binance-futures', 'binance-spot'], minCoins: {} }) });
   }
@@ -185,6 +198,26 @@ describe('OrderflowPage', () => {
     // Ни одного запроса за дефолтным BTCUSDT 5m: график не должен моргать
     // чужими данными, пока читаются настройки.
     expect(mainCalls.every((u) => u.includes('symbol=ETHUSDT') && u.includes('range=1h') && u.includes('exchange=binance-spot'))).toBe(true);
+  });
+
+  it.each([
+    ['symbol=ETHUSDT&exchange=binance-spot&range=5m', 'ETHUSDT', 'binance-spot', '5m'],
+    ['symbol=SOLUSDT&exchange=other&range=2m', 'BTCUSDT', 'binance-futures', '1h'],
+  ])('opens a linked market directly without first fetching saved or invalid inputs (%s)', async (query, symbol, exchange, range) => {
+    const previous = location.href;
+    try {
+      history.replaceState(null, '', '/dashboard/orderflow?' + query);
+      localStorage.setItem('orderflow.settings', JSON.stringify({ range: '1h' }));
+      await renderPage();
+      const calls = vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter(u => u.startsWith('/api/orderflow/candles?'));
+      expect(calls.length).toBeGreaterThan(0);
+      for (const url of calls) {
+        const q = new URL(url, location.origin).searchParams;
+        expect([q.get('symbol'), q.get('exchange'), q.get('range')]).toEqual([symbol, exchange, range]);
+      }
+    } finally {
+      history.replaceState(null, '', previous);
+    }
   });
 
   it('shows loading, then renders successfully with data (no throw)', async () => {
@@ -301,9 +334,398 @@ describe('OrderflowPage', () => {
     }
   });
 
-  it('renders the big trades table rows', async () => {
+  it('renders the big trades table rows on demand', async () => {
     await renderPage();
-    expect(screen.getByText('of.bigTrades')).toBeInTheDocument();
+    expect(screen.queryByText('of.thTime')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('of.bigTrades'));
+    expect(screen.getByText('of.thTime')).toBeInTheDocument();
+    expect(screen.getByText('10.000')).toBeInTheDocument();
+  });
+
+  it('shares depth between exchanges without mounting or polling the old scanner strip', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({range:'5m', scanner:true}));
+    await renderPage();
+    const requests = (path: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/orderflow/' + path));
+    expect(screen.queryByRole('button', {name:'Скринер'})).not.toBeInTheDocument();
+    expect(screen.queryByText('Скринер 1м')).not.toBeInTheDocument();
+    expect(requests('anomalies')).toHaveLength(0);
+    await pickOption('BTCUSDT','ETHUSDT');
+    await act(async () => {});
+    expect(screen.getByLabelText('ETHUSDT · binance-futures · 5m')).toBeVisible();
+    await pickOption('binance-futures','binance-spot');
+    await act(async () => {});
+    expect(screen.getByLabelText('ETHUSDT · binance-spot · 5m')).toBeVisible();
+    expect(requests('anomalies')).toHaveLength(0);
+    expect(requests('depth?')).toHaveLength(2);
+    expect(requests('depth?')[1][0]).toContain('symbol=ETHUSDT&interval=5m');
+    fireEvent.click(screen.getByText('of.showLiq'));
+    await pickOption('5m','1d');
+    await act(async () => {});
+    expect(screen.getByRole('button',{name:'Z-score'})).toBeDisabled();
+    expect(screen.getByText('Z-score')).toHaveAttribute('title', expect.stringContaining('5m'));
+    expect(screen.getByRole('region', {name:'Параметры'}).children).toHaveLength(1);
+    expect(screen.queryByRole('button',{name:'Глубина 8%'})).not.toBeInTheDocument();
+    expect(requests('depth?')).toHaveLength(2);
+  });
+
+  async function renderWithZone() {
+    localStorage.setItem('orderflow.settings', JSON.stringify({ showLiq:false, depth:{visible:true} }));
+    const calls = vi.fn(async (url: string) => {
+      if (!url.startsWith('/api/orderflow/depth?')) return routerFetch(url);
+      const frame = await (await routerFetch(url)).json();
+      frame.panels[0].bars[0].t = CANDLES[30].t;
+      frame.panels[0].bars[0].levels[0] = 802390.1;
+      return Response.json(frame);
+    });
+    vi.stubGlobal('fetch', calls);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1; });
+    await act(async () => { render(<OrderflowPage />); });
+    const canvas = document.querySelector('canvas')!;
+    stubCanvasRect(canvas);
+    const ctx = canvas.getContext('2d')!;
+    canvas.getContext = vi.fn(() => ctx) as unknown as typeof canvas.getContext;
+    const gradient = { addColorStop: vi.fn() };
+    ctx.createLinearGradient = vi.fn(() => gradient);
+    const zones: number[][] = [];
+    vi.mocked(ctx.fillRect).mockImplementation((...rect) => {
+      if (ctx.fillStyle === gradient) zones.push(rect);
+    });
+    const text = vi.mocked(ctx.fillText);
+    const captions = () => text.mock.calls.map(([s]) => s);
+    window.dispatchEvent(new Event('resize'));
+    expect(zones).toHaveLength(1);
+    const [x, y, w, h] = zones[0];
+    expect(captions().some(s => s.includes('σ'))).toBe(false);
+    const before = calls.mock.calls.length;
+    const move = (clientY: number) => {
+      text.mockClear();
+      fireEvent.mouseMove(canvas, { clientX: x + w / 2, clientY });
+    };
+    const info = () => screen.queryByRole('status', {name:'Зона Z-score'});
+    const inside = { clientX: x + w / 2, clientY: y + h / 2 };
+    const header = screen.getByText('Binance фьючерсы').parentElement!;
+    return { canvas, inside, outside: y + h + 5, header, info, move, captions, before, calls };
+  }
+
+  it('uses the chart header on hover without fetching or covering candles', async () => {
+    const { canvas, inside, outside, header, info, move, captions, before, calls } = await renderWithZone();
+    expect(info()).toBeNull();
+    move(inside.clientY);
+    expect(header).toContainElement(info());
+    expect(header).toHaveTextContent('BTCUSDT');
+    expect(header).not.toHaveTextContent('Binance фьючерсы');
+    expect(info()).toHaveTextContent('На покупку');
+    expect(info()).toHaveTextContent('802,4 тыс. USDT');
+    expect(info()).toHaveTextContent('99,90 – 100,00');
+    expect(info()).toHaveTextContent('+4,00σ');
+    expect(captions().some(s => /σ|покупку|среднего|802/.test(s))).toBe(false);
+    move(outside);
+    expect(info()).toBeNull();
+    expect(header).toHaveTextContent('Binance фьючерсы');
+    move(inside.clientY);
+    fireEvent.mouseLeave(canvas);
+    expect(info()).toBeNull();
+    expect(calls).toHaveBeenCalledTimes(before);
+  });
+
+  it('pins exact zone values on tap and restores quotes on dismissal or disabling Z-score', async () => {
+    const { canvas, inside, outside, header, info, move, before, calls } = await renderWithZone();
+    fireEvent.click(canvas, inside);
+    move(outside);
+    fireEvent.mouseLeave(canvas);
+    expect(info()).toHaveTextContent('Заявки на покупку');
+    expect(info()).toHaveTextContent('802 390,1 USDT');
+    expect(info()).toHaveTextContent('На 4,00σ выше среднего за 30 свечей');
+    fireEvent.keyDown(window, {key:'Escape'});
+    expect(info()).toBeNull();
+    fireEvent.click(canvas, inside);
+    fireEvent.click(canvas, { ...inside, clientY: outside });
+    expect(info()).toBeNull();
+    fireEvent.click(canvas, inside);
+    fireEvent.click(canvas, inside);
+    expect(info()).toHaveTextContent('На покупку');
+    fireEvent.mouseLeave(canvas);
+    fireEvent.click(canvas, inside);
+    fireEvent.click(screen.getByRole('button', {name:'Закрыть'}));
+    expect(info()).toBeNull();
+    expect(calls).toHaveBeenCalledTimes(before);
+
+    fireEvent.click(canvas, inside);
+    expect(info()).toHaveTextContent('Заявки на покупку');
+    fireEvent.click(screen.getByRole('button', {name:'Z-score'}));
+    expect(info()).toBeNull();
+    expect(header).toHaveTextContent('Binance фьючерсы');
+  });
+
+  it('does not pin a zone on drag even when the pointer returns to the starting point', async () => {
+    const { canvas, inside, outside, info, move } = await renderWithZone();
+    await act(async () => {
+      fireEvent.mouseDown(canvas, inside);
+      move(outside);
+      move(inside.clientY);
+      fireEvent.mouseUp(canvas, inside);
+    });
+    fireEvent.click(canvas, inside);
+    fireEvent.mouseLeave(canvas);
+    expect(info()).toBeNull();
+  });
+
+  it('respects disabled indicators before loading studies and preserves personal preferences', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({
+      indicator:'one', depth:{visible:true, threshold:5}, showDivergence:true, showVpOverlay:true,
+    }));
+    let send!: (value: Response) => void;
+    const meta = new Promise<Response>(resolve => { send = resolve; });
+    const calls = vi.fn((url: string) => url.endsWith('/meta') ? meta : routerFetch(url));
+    vi.stubGlobal('fetch', calls);
+    await renderPage();
+    const studies = () => calls.mock.calls.filter(([url]) => /\/(depth|volume-profile|imbalance|divergence)\?/.test(url));
+    expect(studies()).toHaveLength(0);
+    await act(async () => send(Response.json({ indicators:{
+      orderflowDepth:false, orderflowTape:false, volumeProfile:false,
+      divergenceScanner:false, imbalanceIndicator:false,
+    }})));
+    for (const label of ['of.vpOverlay', 'of.divergence', 'of.volumeProfile', 'of.imbalanceTitle',
+      'of.divergenceTitle', 'Z-score', 'Объём', 'Дельта сделок', 'Дисбаланс', 'Глубина 1%', 'Глубина 8%']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    expect(screen.getByText('Δ / CVD')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('of.absorption')).toBeVisible();
+    expect(studies()).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem('orderflow.settings')!)).toMatchObject({
+      indicator:'one', depth:{visible:true, threshold:5}, showDivergence:true, showVpOverlay:true,
+    });
+  });
+
+  it('updates switches on the existing chart refresh without polling metadata', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    let tape = true;
+    const calls = vi.fn(async (url: string) => {
+      const response = await routerFetch(url);
+      if (!url.startsWith('/api/orderflow?')) return response;
+      return Response.json({ ...await response.json(), indicators: {
+        orderflowDepth:true, orderflowTape:tape, volumeProfile:true, divergenceScanner:true, imbalanceIndicator:true,
+      } });
+    });
+    vi.stubGlobal('fetch', calls);
+    await act(async () => { render(<OrderflowPage />); });
+    expect(screen.getByText('Дельта сделок')).toBeVisible();
+    tape = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.queryByText('Дельта сделок')).toBeNull();
+    expect(screen.getByText('Глубина 8%')).toBeVisible();
+    expect(calls.mock.calls.filter(([url]) => url.endsWith('/meta'))).toHaveLength(1);
+  });
+
+  it('keeps depth available when tape and imbalance are switched off separately', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.endsWith('/meta')
+      ? Promise.resolve(Response.json({ indicators:{orderflowTape:false, imbalanceIndicator:false} }))
+      : routerFetch(url)));
+    await renderPage();
+    expect(screen.getByText('Z-score')).toBeEnabled();
+    expect(screen.getByText('Глубина 8%')).toBeEnabled();
+    expect(screen.queryByText('Дисбаланс')).toBeNull();
+    expect(screen.queryByText('Дельта сделок')).toBeNull();
+    expect(screen.queryByText('of.imbalanceTitle')).toBeNull();
+    expect(screen.getByText('of.volumeProfile')).toBeVisible();
+  });
+
+  it('shows only active layer sliders and removes the entire row when both layers are off', async () => {
+    await renderPage();
+    const sliders = () => screen.queryAllByRole('slider').map(el => el.getAttribute('aria-label'));
+    const history = ['of.filterThreshold', 'of.filterBrightness'];
+    const zones = ['Порог |Z|', 'Непрозрачность'];
+    expect(sliders()).toEqual([...history, ...zones]);
+    fireEvent.change(screen.getByLabelText('Порог |Z|'), {target:{value:'4'}});
+    fireEvent.click(screen.getByText('Диапазоны и цвета'));
+    expect(screen.getByText('Сбросить Z-score')).toBeVisible();
+
+    fireEvent.click(screen.getByText('Z-score'));
+    expect(sliders()).toEqual(history);
+    expect(screen.queryByText('Диапазоны и цвета')).not.toBeInTheDocument();
+    expect(screen.queryByText('Сбросить Z-score')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('of.showLiq'));
+    expect(sliders()).toEqual([]);
+    expect(screen.getByRole('region', {name:'Параметры'}).children).toHaveLength(1);
+
+    await act(async () => { fireEvent.click(screen.getByText('Z-score')); });
+    expect(sliders()).toEqual(zones);
+    expect(screen.getByLabelText('Порог |Z|')).toHaveValue('4');
+    expect(screen.getByText('Диапазоны и цвета')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('restores a compact filter panel without sliders when both layers were saved off', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({showLiq:false, depth:{visible:false, profile:true}}));
+    await renderPage();
+    expect(screen.queryAllByRole('slider')).toHaveLength(0);
+    expect(screen.queryByText('Диапазоны и цвета')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', {name:'Параметры'}).children).toHaveLength(1);
+    expect(screen.getByText('Z-score')).toHaveAttribute('aria-pressed', 'false');
+    const depthRequests = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/orderflow/depth?'));
+    expect(depthRequests()).toHaveLength(0);
+    await act(async () => { fireEvent.click(screen.getByText('Глубина 8%')); });
+    expect(depthRequests()).toHaveLength(1);
+    expect(screen.queryAllByRole('slider')).toHaveLength(0);
+  });
+
+  it('shows slider help on entry without a timer, canvas redraw or request, and hides it during dragging', async () => {
+    render(<InstantTooltips />);
+    const canvas = await renderPage();
+    const repaints = vi.spyOn(canvas, 'getContext');
+    const requests = vi.mocked(fetch).mock.calls.length;
+    const slider = screen.getByRole('slider', {name:'Порог |Z|'});
+    const label = slider.closest('label')!;
+    fireEvent.pointerOver(slider, {pointerType:'mouse'});
+    const tip = screen.getByRole('tooltip');
+    expect(tip).toHaveTextContent('Z-score показывает отклонение');
+    expect(slider).toHaveAccessibleDescription(tip.textContent!);
+    expect(label.title).toBe('');
+    fireEvent.pointerOut(slider, {relatedTarget:label});
+    fireEvent.pointerOver(label, {relatedTarget:slider});
+    expect(screen.getByRole('tooltip')).toBe(tip);
+    fireEvent.pointerDown(slider);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerOut(label);
+    fireEvent.pointerOver(screen.getByLabelText('Непрозрачность'));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('зон Z-score');
+    expect(repaints).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(requests);
+  });
+
+  it('keeps the threshold readouts at the same precision while dragging both ways', async () => {
+    await renderPage();
+    const slider = screen.getByRole('slider', {name:'Порог |Z|'});
+    slider.focus();
+    for (const [value, label] of [['1.25','1,25'], ['1.5','1,50'], ['2','2,00'], ['1.75','1,75'], ['1','1,00']]) {
+      fireEvent.input(slider, {target:{value}});
+      expect(slider).toHaveFocus();
+      expect(slider.closest('label')).toHaveTextContent(label + 'σ');
+      expect(screen.getByText('|Z| ≥ ' + label)).toBeVisible();
+    }
+    expect(JSON.parse(localStorage.getItem('orderflow.settings')!).depth.threshold).toBe(1);
+  });
+
+  it('repaints zones without clearing either canvas by resizing, and still handles an actual resize', async () => {
+    const main = await renderPage();
+    const canvases = Array.from(document.querySelectorAll('canvas'));
+    expect(canvases).toHaveLength(2);
+    const resets = canvases.flatMap(canvas => [
+      vi.spyOn(canvas, 'width', 'set'), vi.spyOn(canvas, 'height', 'set'),
+    ]);
+    const slider = screen.getByRole('slider', {name:'Порог |Z|'});
+    const requests = vi.mocked(fetch).mock.calls.length;
+    for (const value of ['1.25', '1.5', '4.75', '6', '1.25']) {
+      fireEvent.input(slider, {target:{value}});
+    }
+    for (const reset of resets) expect(reset).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(requests);
+    stubCanvasRect(main, 860, 500);
+    fireEvent(window, new Event('resize'));
+    expect(resets[0]).toHaveBeenCalledTimes(1);
+    expect(resets[0]).toHaveBeenCalledWith(Math.round(860 * window.devicePixelRatio));
+    for (const reset of resets.slice(1)) expect(reset).not.toHaveBeenCalled();
+  });
+
+  it('keeps filters independent, persists options and does not refetch for styling or tabs', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({range:'15m', brightness:47}));
+    await renderPage();
+    const count = vi.mocked(fetch).mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Порог |Z|'), {target:{value:'4'}});
+    fireEvent.change(screen.getByLabelText('Непрозрачность'), {target:{value:'36'}});
+    fireEvent.click(screen.getByText('Диапазоны и цвета'));
+    fireEvent.click(screen.getByText('0–0,1'));
+    fireEvent.click(screen.getByText('Глубина 8%'));
+    fireEvent.click(screen.getByText('Дельта сделок'));
+    fireEvent.click(screen.getByText('Накопительно'));
+    expect(JSON.parse(localStorage.getItem('orderflow.settings')!)).toMatchObject({
+      brightness:47, indicator:'tradeDelta', cumulative:true,
+      depth:{threshold:4, opacity:36, bands:[false,true,true,true,true,true,true]},
+    });
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(count);
+  });
+
+  it('initially collapses parameters on a small screen, then respects an explicit choice', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    await renderPage();
+    const settings = screen.getByRole('button', {name:'Параметры'});
+    expect(settings).toHaveAttribute('aria-expanded','false');
+    fireEvent.click(settings);
+    expect(screen.getByText('Диапазоны и цвета')).toBeVisible();
+    expect(JSON.parse(localStorage.getItem('orderflow.settings')!).filters).toBe(true);
+  });
+
+  it('does not request new studies outside the supported market list', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({ symbol:'SOLUSDT', range:'5m', indicator:'one' }));
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.includes('/meta') ?
+      Promise.resolve(Response.json({symbols:['SOLUSDT','BTCUSDT']})) : routerFetch(url)));
+    await renderPage();
+    expect(screen.getByRole('button',{name:'SOLUSDT'})).toBeVisible();
+    expect(screen.queryByText('Скринер 1м')).not.toBeInTheDocument();
+    expect(screen.getByText('Δ / CVD')).toHaveAttribute('aria-pressed','true');
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => /depth\?|anomalies/.test(String(url)))).toHaveLength(0);
+  });
+
+  it('cancels inactive layers and ignores a late candle response after switching assets', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({depth:{profile:true}}));
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const requests: AbortSignal[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (/anomalies|depth\?/.test(url)) {
+        requests.push(init!.signal!);
+        return new Promise<Response>(()=>{});
+      }
+      if (url.includes('/candles?') && url.includes('ETHUSDT')) return pending;
+      return routerFetch(url);
+    }));
+    await renderPage();
+    fireEvent.click(screen.getByRole('button',{name:'Z-score'}));
+    expect(requests.map(s=>s.aborted)).toEqual([true]);
+    await pickOption('BTCUSDT','ETHUSDT');
+    await act(async () => {});
+    expect(document.querySelector('canvas')).toBeNull();
+    await pickOption('ETHUSDT','BTCUSDT');
+    await act(async () => { finish(Response.json({...MAIN_DATA,symbol:'ETHUSDT',candles:[]})); });
+    expect(screen.getByLabelText('BTCUSDT · binance-futures · 5m')).toBeVisible();
+    expect(requests).toHaveLength(1);
+  });
+
+  it('only loads detailed profile and imbalance while requested', async () => {
+    await renderPage();
+    const count = () => vi.mocked(fetch).mock.calls.filter(([u]) => /volume-profile|imbalance/.test(String(u))).length;
+    expect(count()).toBe(0);
+    await act(async () => fireEvent.click(screen.getByText('of.volumeProfile')));
+    expect(count()).toBe(1);
+    await act(async () => fireEvent.click(screen.getByText('of.imbalanceTitle')));
+    expect(count()).toBe(2);
+  });
+
+  it('repaints both canvases on theme switch without touching data or resetting the market', async () => {
+    // Let both loading phases finish painting before tracking theme changes.
+    const {rerender} = await act(async () => render(<OrderflowPage />));
+    expect(screen.getByText(/of\.maxWall/)).toBeVisible();
+    const canvases = Array.from(document.querySelectorAll('canvas'));
+    expect(canvases).toHaveLength(2);
+    const fills: string[][] = [[],[]];
+    canvases.forEach((canvas,i) => {
+      stubCanvasRect(canvas);
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillRect = () => { fills[i].push(String(ctx.fillStyle)); };
+      vi.spyOn(canvas,'getContext').mockReturnValue(ctx);
+    });
+    const count = vi.mocked(fetch).mock.calls.length;
+    try {
+      for (const theme of ['light','dark'] as const) {
+        vi.mocked(useTheme).mockReturnValue({theme,setTheme:vi.fn()});
+        fills.forEach(f => f.length = 0);
+        rerender(<OrderflowPage />);
+        expect(fills.map(f => f[0])).toEqual(Array(2).fill(theme === 'light' ? '#ffffff' : '#0a0b10'));
+      }
+      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(count);
+    } finally {
+      vi.mocked(useTheme).mockReturnValue({theme:'dark',setTheme:vi.fn()});
+    }
   });
 
   it('LIVE обновляет свечи часто, а карту лимиток — раз в минуту', async () => {

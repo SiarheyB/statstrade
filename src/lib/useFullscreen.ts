@@ -19,7 +19,7 @@ type FsDocument = Document & {
   webkitExitFullscreen?: () => Promise<void> | void;
 };
 
-function fullscreenElement(): Element | null {
+export function fullscreenElement(): Element | null {
   const doc = document as FsDocument;
   return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
 }

@@ -37,6 +37,7 @@ describe("GET /api/admin/collector", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.feeds).toEqual([]);
+    expect(body.tableStats).toContainEqual({tbl:"ObDepthMinute", last_min:0, last_t:null});
     expect(body.collector.ok).toBe(false);
   });
 

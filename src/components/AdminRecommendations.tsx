@@ -1,5 +1,6 @@
 "use client";
 
+import { startVisiblePolling } from "@/lib/visiblePolling";
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, TrendingUp, TrendingDown, Clock } from "lucide-react";
 import clsx from "clsx";
@@ -299,8 +300,7 @@ export default function AdminRecommendations() {
   // запрос дополнительно дёргает коллектор.
   useEffect(() => {
     if (!running && !collectorScanning) return;
-    const id = setInterval(loadStatus, running ? 1000 : 5000);
-    return () => clearInterval(id);
+    return startVisiblePolling(loadStatus, running ? 1000 : 5000, false);
   }, [running, collectorScanning, loadStatus]);
 
   const loadFeature = useCallback(async () => {

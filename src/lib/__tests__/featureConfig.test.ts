@@ -7,6 +7,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import {
+  disabledFeatures,
   getFeatureConfig,
   getAllFeatureConfigs,
   setFeatureConfig,
@@ -25,19 +26,15 @@ describe("featureConfig — кэш", () => {
     expect(v.enabled).toBe(true);
   });
 
-  // gamePublicAccess — исключение из общего правила «включено по умолчанию»:
-  // мир сначала обкатывается на создателе и ботах, и свежая установка (или
-  // БД без этой строки) не должна открывать доступ обычным пользователям
-  // сама по себе. Админ этим флагом не ограничен — см. dashboard/game/page.tsx.
-  it("нет строки для gamePublicAccess в БД — фича ВЫКЛЮЧЕНА по умолчанию", async () => {
-    const v = await getFeatureConfig("gamePublicAccess");
-    expect(v.enabled).toBe(false);
-  });
-
-  it("явная строка в БД перекрывает default-выключенность gamePublicAccess", async () => {
-    findMany.mockResolvedValue([{ key: "gamePublicAccess", enabled: true, config: null }]);
-    const v = await getFeatureConfig("gamePublicAccess");
-    expect(v.enabled).toBe(true);
+  it("для меню возвращает только отключённые зарегистрированные ключи одним запросом", async () => {
+    findMany.mockResolvedValue([
+      { key: "orderflow", enabled: false, config: null },
+      { key: "news", enabled: true, config: null },
+      { key: "game", enabled: false, config: null },
+    ]);
+    expect(await disabledFeatures()).toEqual(["orderflow"]);
+    expect(await disabledFeatures()).toEqual(["orderflow"]);
+    expect(findMany).toHaveBeenCalledTimes(1);
   });
 
   it("строка из БД перекрывает дефолты", async () => {

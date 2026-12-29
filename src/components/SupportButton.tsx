@@ -1,5 +1,6 @@
 "use client";
 
+import { startVisiblePolling } from "@/lib/visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LifeBuoy, X, Send, Plus, ArrowLeft, CheckCircle2 } from "lucide-react";
@@ -45,11 +46,10 @@ export default function SupportButton({ onOpen, collapsed }: { onOpen?: () => vo
         // тихо игнорируем
       }
     };
-    poll();
-    const iv = setInterval(poll, POLL_MS);
+    const stop = startVisiblePolling(poll, POLL_MS);
     return () => {
       alive = false;
-      clearInterval(iv);
+      stop();
     };
   }, []);
 

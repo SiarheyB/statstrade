@@ -44,11 +44,18 @@ export default function PresenceBeacon() {
     };
     document.addEventListener("visibilitychange", onVisibility);
 
+    // После «Назад» браузер может восстановить весь кабинет из bfcache,
+    // минуя проверку сессии, в том числе после выхода в другой вкладке.
+    const revalidate = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener("pageshow", revalidate);
     ping();
     const iv = setInterval(ping, PING_MS);
 
     return () => {
       clearInterval(iv);
+      window.removeEventListener("pageshow", revalidate);
       document.removeEventListener("visibilitychange", onVisibility);
       for (const ev of ACTIVITY_EVENTS) window.removeEventListener(ev, bump);
     };

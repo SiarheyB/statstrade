@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -109,24 +109,26 @@ export default function AccountsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [tokenFor, setTokenFor] = useState<Account | null>(null);
 
+  const loadId = useRef(0);
   const load = useCallback(async () => {
+    const id = ++loadId.current;
     setLoading(true);
     // ?counts=1 — только эта страница показывает число филлов и импортированных
     // сделок; остальным потребителям /api/accounts они не нужны, а это два
     // COUNT(*) на каждый счёт (см. роут).
-    const res = await fetch("/api/accounts?counts=1");
-    if (res.ok) setAccounts(await res.json());
-    setLoading(false);
+    try {
+      const res = await fetch("/api/accounts?counts=1");
+      if (!res.ok) return;
+      const rows = await res.json();
+      if (id === loadId.current) setAccounts(rows);
+    } finally {
+      if (id === loadId.current) setLoading(false);
+    }
   }, []);
 
+  // Один запрос при открытии, даже если синхронизация завершилась до него.
   useEffect(() => {
-    load();
-  }, [load]);
-
-  // Refresh the account cards (last-sync time, counts, status) whenever a scan
-  // finishes anywhere in the app.
-  useEffect(() => {
-    if (completedAt) load();
+    void load();
   }, [completedAt, load]);
 
   function marketLabel(m: string): string {

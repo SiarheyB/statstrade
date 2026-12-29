@@ -12,7 +12,7 @@ import {
   DEFAULT_PATTERNS,
 } from "@/lib/annotations";
 import { canonSymbol } from "@/lib/format";
-import { getCached, setCached, statsVersion } from "@/lib/statsCache";
+import { getOrLoadStats, statsVersion } from "@/lib/statsCache";
 import type { Prisma } from "@prisma/client";
 
 // Дорогая часть stats — загрузка филлов и реконструкция сделок. Кэшируем именно
@@ -204,7 +204,13 @@ async function buildBase(
         patternOptions: true,
       },
     }),
-    prisma.tradeAnnotation.findMany({ where: { userId } }),
+    prisma.tradeAnnotation.findMany({
+      where: { userId },
+      select: {
+        tradeKey: true, entryPoint: true, entryType: true, mistake: true,
+        pattern: true, stopLoss: true, breakeven: true,
+      },
+    }),
   ]);
   const annMap = new Map(annotations.map((a) => [a.tradeKey, a]));
   for (const t of trades) {
@@ -218,18 +224,9 @@ async function buildBase(
     // «Вышел в безубыток»: сделка перестаёт быть убытком для винрейта, серий и
     // профит-фактора, но её деньги не трогаются (lib/analytics/breakeven.ts).
     if (a?.breakeven) t.result = "breakeven";
-    t.note = a?.note ?? null;
-    t.imageUrl = a?.imageUrl ?? null;
-    t.imageProvider = a?.imageProvider ?? null;
-    t.imagePublicUrl = a?.imagePublicUrl ?? null;
   }
 
-  const allSymbols = Array.from(
-    new Set([
-      ...cryptoTrades.map((t) => canonSymbol(t.symbol)),
-      ...importedRows.map((r) => canonSymbol(r.symbol)),
-    ]),
-  ).sort();
+  const allSymbols = Array.from(new Set(trades.map(t => canonSymbol(t.symbol)))).sort();
 
   return {
     trades,
@@ -271,11 +268,9 @@ export async function GET(req: Request) {
     const baseKey = JSON.stringify([
       "base", user.userId, statsVersion(user.userId), accountId, market, from, to,
     ]);
-    let base = getCached<BaseData>(baseKey);
-    if (!base) {
-      base = await buildBase(user.userId, accountId, market, fromMs, toMs);
-      setCached(baseKey, base);
-    }
+    const base = await getOrLoadStats(baseKey, () =>
+      buildBase(user.userId, accountId, market, fromMs, toMs),
+    );
 
     // Date range: keep trades CLOSED within [from, to] (exit time).
     // Фильтр уже применён на уровне SQL в buildBase(), но дублируем здесь

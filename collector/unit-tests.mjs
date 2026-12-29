@@ -44,6 +44,14 @@ function assertEqual(actual, expected, msg = "") {
 async function runBinSideTests() {
   console.log("\n🧪 binSide — биннинг ценовых уровней\n");
 
+  await test("глубина видит уровни за пределами карты, не меняя её результат", async () => {
+    const levels = new Map([["95.5", 2], ["99.9", 0.1]]);
+    const seen = [];
+    const result = binSide(levels, 98, 102, 1, (p, q) => seen.push([p, q]));
+    assertEqual(seen, [[95.5, 2], [99.9, 0.1]]);
+    assertEqual([...result], [[100, 0.1]]);
+  })();
+
   await test("базовое биннирование: цены попадают в правильные центры", async () => {
     const bids = new Map([["100.1", 10], ["100.4", 5], ["101.2", 3]]);
     const asks = new Map([["100.3", 7], ["100.6", 2]]);

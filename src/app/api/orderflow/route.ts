@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthUser, unauthorized, badRequest, serverError } from "@/lib/api";
-import { orderflowAccessError } from "@/lib/orderflowAccess";
+import { orderflowAccessError, orderflowIndicators } from "@/lib/orderflowAccess";
 import {
   computeOrderflow,
   computeDelta,
@@ -129,7 +129,8 @@ export async function GET(req: Request) {
       ...(await buildPayload(symbol, exchange, range, toMs, withCandles)),
       timezone: timezone || "auto", // Default to auto if not provided
     }));
-    return NextResponse.json(response);
+    // У открытой карты права обновляются вместе с наложениями, вне кэша рыночных данных.
+    return NextResponse.json({ ...response, indicators: await orderflowIndicators() });
   } catch (err) {
     return serverError((err as Error).message);
   }

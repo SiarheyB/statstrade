@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getAuthUser, unauthorized, serverError, readJsonBody } from "@/lib/api";
+import { getAuthUser, unauthorized, badRequest, serverError, readJsonBody } from "@/lib/api";
+import { readBatchIds } from "@/lib/notificationReads";
 
 // Личные уведомления пользователя для колокольчика в меню: подход цены к
 // уровню, скорый выход новости. Объявления администратора приходят отдельно
@@ -27,17 +28,20 @@ export async function GET() {
 }
 
 /**
- * Отметить прочитанным: одно уведомление по id либо все сразу (`all: true`).
+ * Отметить прочитанным одно уведомление, группу из колокольчика или все.
  */
 export async function POST(req: Request) {
   const user = await getAuthUser();
   if (!user) return unauthorized();
-  const body = (await readJsonBody(req)) as { id?: unknown; all?: unknown } | null;
+  const body = (await readJsonBody(req)) as { id?: unknown; ids?: unknown; all?: unknown } | null;
+  const ids = readBatchIds(body?.ids);
+  if (body?.ids !== undefined && !ids) return badRequest("Некорректный список уведомлений");
   try {
     // userId в условии обязателен и в ветке по id — иначе чужой id помечал бы
     // чужое уведомление.
-    const where =
-      body?.all === true
+    const where = ids
+      ? { userId: user.userId, id: { in: ids }, readAt: null }
+      : body?.all === true
         ? { userId: user.userId, readAt: null }
         : typeof body?.id === "string"
           ? { userId: user.userId, id: body.id }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getAdminSession, notFound, listCollectorFeeds } from "@/lib/admin";
 import { serverError } from "@/lib/api";
+import { closedDepthMinute, EXCHANGES, MINUTE, SYMBOLS } from "@/lib/depth";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
@@ -225,7 +226,7 @@ async function getHeavyStats(): Promise<HeavyStats> {
 
     // Сопутствующие потоки: max(t)/строк-за-минуту — точечно на фид, параллельно
     // по таблицам и фидам.
-    const tableStats = await Promise.all(
+    const tableStats: HeavyStats["tableStats"] = await Promise.all(
       (["ObTrade", "ObFootprint", "ObBigTrade"] as const).map(async (tbl) => {
         const tblRows = await Promise.all(
           feedList.map((f) =>
@@ -256,6 +257,25 @@ async function getHeavyStats(): Promise<HeavyStats> {
         return { tbl, last_min: lastMin, last_t: lastT };
       }),
     );
+
+    // У глубины bucket — начало уже закрытой минуты. Берём последний
+    // доступный бакет по PK для каждого рынка, не сканируя всю историю.
+    const minute = closedDepthMinute(Date.now());
+    const depth = await prisma.$queryRaw<{ bucket: Date }[]>`
+      SELECT recent.bucket
+      FROM unnest(${[...SYMBOLS]}::text[]) AS s(symbol)
+      CROSS JOIN unnest(${[...EXCHANGES]}::text[]) AS e(exchange)
+      CROSS JOIN LATERAL (
+        SELECT d.bucket FROM "ObDepthMinute" d
+        WHERE d.symbol = s.symbol AND d.exchange = e.exchange AND d.bucket <= ${new Date(minute)}
+        ORDER BY d.bucket DESC LIMIT 1
+      ) recent
+    `;
+    tableStats.push({
+      tbl: "ObDepthMinute",
+      last_min: depth.filter(r => r.bucket.getTime() === minute).length,
+      last_t: depth.length ? new Date(Math.max(...depth.map(r => r.bucket.getTime())) + MINUTE) : null,
+    });
 
     const collector = await fetchCollectorMetrics();
 

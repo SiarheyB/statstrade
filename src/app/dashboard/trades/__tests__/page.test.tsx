@@ -154,6 +154,22 @@ beforeEach(() => {
 });
 
 describe("TradesPage", () => {
+  it("после синхронизации смена фильтра вызывает ровно одну загрузку сделок", async () => {
+    syncState.completedAt = 1;
+    const fn = installFetch(() => [makeTrade()]);
+    const count = () => fn.mock.calls.filter(([url]) => url.startsWith("/api/trades?")).length;
+    const { rerender } = render(<TradesPage />);
+    await screen.findByText("BTCUSDT");
+    expect(count()).toBe(1);
+    await pickOption("trades.allSides", "Long");
+    await waitFor(() => expect(lastTradesParams(fn).get("side")).toBe("long"));
+    expect(count()).toBe(2);
+    syncState.completedAt = 2;
+    rerender(<TradesPage />);
+    await screen.findByText("BTCUSDT");
+    expect(count()).toBe(3);
+  });
+
   it("shows loading state initially", () => {
     render(<TradesPage />);
     expect(screen.getByText("common.loading")).toBeInTheDocument();

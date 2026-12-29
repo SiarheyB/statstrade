@@ -113,6 +113,35 @@ describe('auth', () => {
   });
 
   describe('createSessionCookie / getSession / clearSessionCookie', () => {
+    it('поздний ответ с прежним JWT не восстанавливает вход, новый вход работает', async () => {
+      findUnique.mockResolvedValue({ tokenVersion: 0 });
+      await createSessionCookie({ userId: 'old', email: 'old@example.com' });
+      const late = cookieStore.get(COOKIE_NAME)!;
+      await createPendingCookie('old');
+      await clearSessionCookie();
+      cookieStore.set(COOKIE_NAME, late);
+      expect(await getSession()).toBeNull();
+      expect(await getPendingUserId()).toBeNull();
+      await createSessionCookie({ userId: 'new', email: 'new@example.com' });
+      expect(await getSession()).toMatchObject({ userId: 'new' });
+    });
+
+    it('параллельные проверки одной версии выполняют один запрос и не кешируют результат после отзыва', async () => {
+      const token = await signSession({ userId: 'cold', email: 'cold@example.com' });
+      let finish!: (row: { tokenVersion: number }) => void;
+      const slow = new Promise((resolve) => { finish = resolve; });
+      findUnique.mockReturnValue(slow);
+      const pending = Promise.all([verifySession(token), verifySession(token)]);
+      await vi.waitFor(() => expect(findUnique).toHaveBeenCalled());
+      const queries = findUnique.mock.calls.length;
+      invalidateTokenVersionCache('cold');
+      findUnique.mockResolvedValue({ tokenVersion: 1 });
+      expect(await verifySession(token)).toBeNull();
+      finish({ tokenVersion: 0 });
+      await pending;
+      expect(await verifySession(token)).toBeNull();
+      expect(queries).toBe(1);
+    });
     it('getSession возвращает null если куки нет', async () => {
       expect(await getSession()).toBeNull();
     });

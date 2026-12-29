@@ -31,6 +31,8 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
   let closed = false;
   let resyncCount = 0;
   let appliedCount = 0;
+  let updatedAt = 0;
+  let bidFloor, askCeiling, epoch;
 
   function applySide(map, levels) {
     for (const [p, q] of levels) {
@@ -45,12 +47,13 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
     applySide(asks, ev.a ?? []);
     lastU = ev.u;
     appliedCount++;
+    updatedAt = Date.now();
   }
 
   // Применить событие к синхронизированному стакану. false → нужен ресинк.
   function handleEvent(ev) {
     if (!firstApplied) {
-      if (ev.u <= snapLastUpdateId) return true; // старое — дроп
+      if (ev.u < snapLastUpdateId || (isSpot && ev.u === snapLastUpdateId)) return true;
       if (isSpot) {
         // Spot: первое событие должно охватывать snapLastUpdateId+1.
         if (ev.U <= snapLastUpdateId + 1 && ev.u >= snapLastUpdateId + 1) {
@@ -61,11 +64,12 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
         return ev.U > snapLastUpdateId + 1 ? false : true; // пропуск → ресинк
       }
       // Futures: первое событие охватывает snapLastUpdateId.
-      if (ev.U <= snapLastUpdateId && ev.u >= snapLastUpdateId) {
+      if (ev.U <= snapLastUpdateId || ev.pu === snapLastUpdateId) {
         applyEvent(ev);
         firstApplied = true;
+        return true;
       }
-      return true;
+      return false;
     }
     // Непрерывность потока.
     if (isSpot) {
@@ -88,6 +92,10 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
       if (!res.ok) throw new Error(`REST HTTP ${res.status}`);
       const snap = await res.json();
       snapLastUpdateId = snap.lastUpdateId;
+      updatedAt = 0;
+      epoch = Math.floor(Date.now() / 1000);
+      bidFloor = Number(snap.bids.at(-1)?.[0]);
+      askCeiling = Number(snap.asks.at(-1)?.[0]);
       bids.clear();
       asks.clear();
       applySide(bids, snap.bids);
@@ -178,6 +186,10 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
     bestBid,
     bestAsk,
     get synced() { return synced; },
+    get updatedAt() { return updatedAt; },
+    get epoch() { return epoch; },
+    get bidFloor() { return bidFloor; },
+    get askCeiling() { return askCeiling; },
     get stats() { return { resyncCount, appliedCount, bidLevels: bids.size, askLevels: asks.size }; },
     get url() { return WS_URL; },
   };

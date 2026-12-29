@@ -244,9 +244,11 @@ export default function TradesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryParams]);
 
+  // Общая загрузка для первого показа, фильтров и завершения синхронизации.
+  // Отдельный эффект с completedAt повторял каждый запрос после первого синка.
   useEffect(() => {
-    load();
-  }, [load]);
+    void load();
+  }, [load, completedAt]);
 
   // Словари тегов и счета живут в своих эндпоинтах и от фильтров не зависят —
   // грузим один раз.
@@ -280,11 +282,6 @@ export default function TradesPage() {
       ? images[tr.id]
       : { url: tr.imageUrl, provider: tr.imageProvider, publicUrl: tr.imagePublicUrl };
   }
-
-  // Reload trades once a background sync finishes (new fills may have landed).
-  useEffect(() => {
-    if (completedAt) load();
-  }, [completedAt, load]);
 
   // Risk profiles drive the R-multiple column: when the risk manager is on and a
   // per-trade risk is set, RR = netPnl / configured risk (1R).
@@ -835,11 +832,8 @@ export default function TradesPage() {
                             на соседний столбец (Л/Ш). */}
                         <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                           {rr != null && rr < -1 && (
-                            <span className="relative group inline-flex shrink-0" title={t("trades.riskWarning")}>
+                            <span className="inline-flex shrink-0" title={t("trades.riskWarning")}>
                               <AlertTriangle size={14} className="text-loss" />
-                              <span className="pointer-events-none absolute left-0 top-full mt-1 z-30 hidden group-hover:block w-56 whitespace-normal rounded-md border border-loss/40 bg-bg px-2.5 py-1.5 text-xs text-loss shadow-lg">
-                                {t("trades.riskWarning")}
-                              </span>
                             </span>
                           )}
                           <span

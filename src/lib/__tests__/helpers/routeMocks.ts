@@ -301,7 +301,7 @@ vi.mock('@/lib/db', () => ({ prisma: mockPrisma }));
 
 /* featureConfig: routes call getFeatureConfig / setFeatureConfig / getAllFeatureConfigs.
  * Дефолт — enabled:true (как в проде для фичи без строки в БД): тесты про
- * forex/game и т.п. подменяют свой accessError-хелпер отдельным vi.mock и
+ * forex и т.п. подменяют свой accessError-хелпер отдельным vi.mock и
  * этот дефолт не видят, а более новые общие выключатели (orderflow, liqmap,
  * econcal, news) читают getFeatureConfig напрямую — без дефолта здесь
  * getFeatureConfig() возвращал бы undefined и роут падал бы ещё до проверки

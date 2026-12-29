@@ -31,6 +31,17 @@ function makeTrade(overrides: Partial<RoundTripTrade> = {}): RoundTripTrade {
 }
 
 describe("computeMetrics", () => {
+  it("handles histories larger than the JS argument limit without spreading trades", () => {
+    const trades = Array<RoundTripTrade>(150_000).fill(makeTrade({ rr: 1 }));
+    trades[0] = makeTrade({ netPnl: -20, rr: -2, result: "loss" });
+    const result = computeMetrics(trades);
+    expect(result.bestTrade).toBe(9);
+    expect(result.worstTrade).toBe(-20);
+    expect(result.pnlBins.map(b => b.count)).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 149999]);
+    expect(result.rBins.map(b => b.count)).toEqual([1, 0, 0, 0, 149999, 0, 0]);
+    expect(result.holdBins.map(b => b.count)).toEqual([0, 150000, 0, 0, 0, 0]);
+  }, 15000);
+
   it("returns zeros for empty trades", () => {
     const m = computeMetrics([]);
     expect(m.tradeCount).toBe(0);

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { asUser, asGuest, mockPrisma, mockGetAuthUser } from "@/lib/__tests__/helpers/routeMocks";
+import { asUser, asGuest, mockPrisma, mockGetAuthUser, mockFeatureConfig } from "@/lib/__tests__/helpers/routeMocks";
 import { GET } from "@/app/api/orderflow/meta/route";
 
 
@@ -28,5 +28,19 @@ describe("GET /api/orderflow/meta", () => {
     expect(body.symbols).toEqual(["BTCUSDT"]);
     expect(body.exchanges).toEqual(["binance-futures"]);
     expect(body.minCoins).toEqual({ "BTCUSDT|futures": 100 });
+    expect(body.indicators).toMatchObject({orderflowTape:true, orderflowDepth:true});
+  });
+
+  it("returns only indicator switches in the existing metadata response", async () => {
+    asUser();
+    mockFeatureConfig.getFeatureConfig.mockImplementation(async (key) => ({enabled:key !== "orderflowDepth", bins:30}));
+    try {
+      const body = await (await GET()).json();
+      expect(body.indicators).toEqual({
+        volumeProfile:true, divergenceScanner:true, imbalanceIndicator:true, orderflowDepth:false, orderflowTape:true,
+      });
+    } finally {
+      mockFeatureConfig.getFeatureConfig.mockResolvedValue({enabled:true});
+    }
   });
 });
