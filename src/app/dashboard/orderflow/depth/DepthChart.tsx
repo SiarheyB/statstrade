@@ -7,6 +7,7 @@ import { MIN_SAMPLES, BANDS, type Panel, type DepthFrame } from "@/lib/depth";
 import { fmtDateTime } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
 import { copy } from "./copy";
+import DepthCoverage from "./DepthCoverage";
 import { ask, bid, chartModel, down, modes, paint, short, up, type Settings } from "./renderDepth";
 import s from "./depth.module.css";
 
@@ -178,6 +179,9 @@ export function DepthChart({
               {settings.visible ? <Eye size={14} /> : <EyeOff size={14} />}
             </button>
           </div>
+          {!cursor && settings.visible && panel.coverage && (
+            <DepthCoverage coverage={panel.coverage} locale={locale} className={s.line} />
+          )}
           {!cursor && (
             <div className={s.line}>
               {!available ? (

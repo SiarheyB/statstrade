@@ -10,6 +10,9 @@ const ru = {
   desc: "Z-score показывает отклонение от среднего за 30 предыдущих интервалов. Нужно 24 полных наблюдения на стороне и в диапазоне. Незакрытый интервал в расчёт не входит.",
   partialInfo:
     "Бледные ячейки и значения с ≈ показывают видимую часть стакана. Для них зоны не строятся. Пробел означает отсутствие данных.",
+  bids: "Биды",
+  asks: "Аски",
+  coverageHint: "Глубина стакана за последнюю закрытую минуту. Показано минимальное полностью известное расстояние от цены для покупок и продаж. Для Z-score нужен полный диапазон за весь выбранный интервал.",
   info: "Дельта объёма — рыночные покупки минус продажи. Профиль слева рассчитан по закрытым пятиминутным интервалам за всё окно. Синий на карте означает перевес бидов, оранжевый — асков.",
   sampled: "1m · средняя цена между лучшими заявками, замеры коллектора",
   live: "Данные по",
@@ -68,6 +71,9 @@ const en: typeof ru = {
   desc: "Z-score measures deviation from the mean of the last 30 intervals. Each band and side needs 24 complete observations. Unfinished bars are excluded.",
   partialInfo:
     "Faded cells and ≈ indicate partial book coverage. These levels cannot trigger zones. Gaps indicate missing data.",
+  bids: "Bids",
+  asks: "Asks",
+  coverageHint: "Minimum confirmed order book depth on each side of the midpoint during the last closed minute. Z-score requires full coverage of a band over the selected interval.",
   info: "Volume delta is market buys minus sells. The left profile covers completed 5-minute buckets for the full window. Blue shows bid dominance and orange shows ask dominance.",
   sampled: "1m · sampled midpoint of best bid and ask",
   live: "Data through",

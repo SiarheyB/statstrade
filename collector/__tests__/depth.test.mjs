@@ -43,7 +43,7 @@ describe("unfiltered depth minutes", () => {
     expect(pool.query).toHaveBeenCalledTimes(1);
     const [sql, args] = pool.query.mock.calls[0];
     expect(sql).toContain("ON CONFLICT");
-    expect(args).toHaveLength(48);
+    expect(args).toHaveLength(56);
     expect(args.slice(0, 3)).toEqual(["BTCUSDT", "binance-spot", new Date(minute)]);
     expect(args[3].map((x) => +x.toFixed(2))).toEqual([
       199.8, 399, 0, 0, 0, 0, 0, 0, 0, 301.5, -1, -1, 1050, -1,
@@ -59,7 +59,23 @@ describe("unfiltered depth minutes", () => {
       depth.trades(feed("BTCUSDT", "binance-futures"), minute + i * 2000, 8, 2);
     }
     await depth.flush(minute + 60000);
-    expect(pool.query.mock.calls[0][1].slice(10)).toEqual([90, -30]);
+    expect(pool.query.mock.calls[0][1].slice(10, 12)).toEqual([90, -30]);
+  });
+  it("reports the conservative minimum coverage in basis points and never upgrades prior partial samples", async () => {
+    const pool = { query: vi.fn() };
+    const depth = createDepth(pool, 2000);
+    const f = feed();
+    f.book.bidFloor = 99.731;
+    f.book.askCeiling = 100.098;
+    sample(depth, f, 0);
+    f.book.bidFloor = 98;
+    f.book.askCeiling = 101;
+    for (let i = 1; i < 30; i++) sample(depth, f, i);
+    await depth.flush(minute + 60000);
+    const [sql, args] = pool.query.mock.calls[0];
+    expect(sql).toContain('"bidDepthBps"');
+    expect(args.slice(12)).toEqual([26, 9]);
+    expect(args[4]).toBe(3);
   });
   it("ignores stale, crossed, unsynced, sparse and resynchronising books", async () => {
     const pool = { query: vi.fn() };
@@ -85,5 +101,14 @@ describe("unfiltered depth minutes", () => {
     for (let i = 0; i < 3; i++) await depth.flush(minute + 60000);
     expect(pool.query).toHaveBeenCalledTimes(2);
     expect(pool.query.mock.calls[1]).toEqual(pool.query.mock.calls[0]);
+  });
+  it("keeps saving the original minute during rolling upgrades before the new columns exist", async () => {
+    const pool = { query: vi.fn().mockRejectedValueOnce({ code: "42703" }).mockResolvedValue(null) };
+    const depth = createDepth(pool, 2000);
+    for (let i = 0; i < 30; i++) sample(depth, feed(), i);
+    await depth.flush(minute + 60000);
+    expect(pool.query).toHaveBeenCalledTimes(2);
+    expect(pool.query.mock.calls[1][0]).not.toContain("bidDepthBps");
+    expect(pool.query.mock.calls[1][1]).toHaveLength(12);
   });
 });

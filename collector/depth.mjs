@@ -17,6 +17,8 @@ const columns = [
   "c",
   "tradeCount",
   "tradeDelta",
+  "bidDepthBps",
+  "askDepthBps",
 ];
 
 export function createDepth(pool, snapshotMs) {
@@ -39,6 +41,7 @@ export function createDepth(pool, snapshotMs) {
       minutes.set(bucket, group);
     }
     const mid = (bid + ask) / 2;
+    book.maintainDepth?.(mid);
     const key = symbol + exchange;
     let row = group.markets.get(key);
     if (!row) {
@@ -52,6 +55,8 @@ export function createDepth(pool, snapshotMs) {
         c: mid,
         n: 0,
         mask: 16383,
+        bidDepthBps: 800,
+        askDepthBps: 800,
         totals: new Float64Array(14),
         seen: new Uint32Array(14),
       };
@@ -79,6 +84,9 @@ export function createDepth(pool, snapshotMs) {
       finish() {
         row.n++;
         const coverage = [(mid - book.bidFloor) * scale, (book.askCeiling - mid) * scale];
+        // Guaranteed depth over the whole minute, rounded down, capped at our last band.
+        row.bidDepthBps = Math.min(row.bidDepthBps, Math.max(0, Math.floor(coverage[0] + 1e-8)));
+        row.askDepthBps = Math.min(row.askDepthBps, Math.max(0, Math.floor(coverage[1] + 1e-8)));
         for (let i = 0; i < 14; i++) {
           const complete = coverage[i < 7 ? 0 : 1] + 1e-8 >= edges[i % 7];
           if (!complete) row.mask &= ~(1 << i);
@@ -118,11 +126,20 @@ export function createDepth(pool, snapshotMs) {
           r.c,
           r.tradeCount ?? null,
           r.tradeDelta ?? null,
+          r.bidDepthBps,
+          r.askDepthBps,
         ]);
       }
-      await flushOne(minutes, bucket, group, "depth", () =>
-        insertChunked(pool, "ObDepthMinute", columns, rows, "ON CONFLICT DO NOTHING"),
-      );
+      await flushOne(minutes, bucket, group, "depth", async () => {
+        try {
+          await insertChunked(pool, "ObDepthMinute", columns, rows, "ON CONFLICT DO NOTHING");
+        } catch (error) {
+          // Watchtower may restart this container before the app applies the migration.
+          if (error.code !== "42703") throw error;
+          await insertChunked(pool, "ObDepthMinute", columns.slice(0, -2),
+            rows.map(row => row.slice(0, -2)), "ON CONFLICT DO NOTHING");
+        }
+      });
       group.writing = false;
     }
   }

@@ -53,6 +53,21 @@ it("loads two synchronized markets in one request, edits settings offline and re
   expect(fetcher.mock.calls[2][0]).toBe("/api/orderflow/depth?symbol=BTCUSDT&interval=1h");
   expect(screen.getAllByRole("img", { name: /BTCUSDT.+Binance/ })).toHaveLength(2);
 });
+it("shows the latest depth separately per market, with a lower bound at the last band", async () => {
+  const load = fetcher.getMockImplementation()!;
+  fetcher.mockImplementationOnce(async (url) => {
+    const data = await (await load(url)).json();
+    data.panels[0].coverage = [0, 800];
+    data.panels[0].bars.at(-1).levels = Array(14).fill(10);
+    return Response.json(data);
+  });
+  render(<Page />);
+  await act(async () => {});
+  expect(screen.getByText("Биды <0,01% · Аски ≥8,00%")).toBeVisible();
+  fireEvent.click(screen.getAllByRole("button", { name: "Скрыть зоны" })[0]);
+  expect(screen.queryByText(/Биды </)).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
 it("reclaims space from disabled studies on a direct link", async () => {
   const normal = await fetcher("/?symbol=BTCUSDT&interval=1h");
   fetcher.mockResolvedValueOnce(Response.json({...await normal.json(), tapeEnabled:false, imbalanceEnabled:false}));

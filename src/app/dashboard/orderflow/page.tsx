@@ -69,6 +69,7 @@ import { useMarketFeed } from "./useMarketFeed";
 import { useMapDetail } from "./useMapDetail";
 import { formatThreshold, mapCopy } from "./mapCopy";
 import ZoneSummary, { type ZoneReadout } from "./ZoneSummary";
+import DepthCoverage from "./depth/DepthCoverage";
 import { availableIndicators, columnBounds, mapPrefs, marketSupport, mapZones, needsDepth, type MapPrefs } from "./mapModel";
 import type { OrderflowIndicators } from "@/lib/orderflowAccess";
 import { makeStudy, paintProfile, paintStudy, paintZones, prepareMapCanvas, profileWidth } from "./renderMap";
@@ -1399,6 +1400,9 @@ export default function OrderflowPage() {
               {move.toLocaleString(locale,{maximumFractionDigits:2,signDisplay:"exceptZero"})}%
             </span>}
             <span className="flex-1" />
+            {interval && prefs.depth.visible && panel?.coverage && (
+              <DepthCoverage coverage={panel.coverage} locale={locale} className={styles.coverage}/>
+            )}
             {showLiq && threshold > 0 && <span className={styles.limit} title={t("of.onlyBigLimits", {n:threshold,coin:base})}>
               {l.limits} {threshold.toLocaleString(locale)} {base}
             </span>}

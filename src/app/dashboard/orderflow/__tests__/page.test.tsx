@@ -108,7 +108,8 @@ function routerFetch(url: string) {
     return Promise.resolve(Response.json({
       symbol: q.get('symbol'), interval: q.get('interval'), minute, profileAt: minute,
       panels: ['binance-futures', 'binance-spot'].map(exchange => ({
-        exchange, bars: [{ t: minute, price: [100,101,99,100], levels: Array(14).fill(10), mask: 16383,
+        exchange, coverage: exchange === 'binance-futures' ? [26, 9] : [235, 260],
+        bars: [{ t: minute, price: [100,101,99,100], levels: Array(14).fill(10), mask: 16383,
           z: [4, ...Array(13).fill(null)], history: 30, tradeDelta: -4, flow: [10, 6, 16] }],
       })),
     }));
@@ -349,12 +350,15 @@ describe('OrderflowPage', () => {
     expect(screen.queryByRole('button', {name:'Скринер'})).not.toBeInTheDocument();
     expect(screen.queryByText('Скринер 1м')).not.toBeInTheDocument();
     expect(requests('anomalies')).toHaveLength(0);
+    expect(screen.getByText('Биды 0,26% · Аски 0,09%')).toBeVisible();
     await pickOption('BTCUSDT','ETHUSDT');
     await act(async () => {});
     expect(screen.getByLabelText('ETHUSDT · binance-futures · 5m')).toBeVisible();
     await pickOption('binance-futures','binance-spot');
     await act(async () => {});
     expect(screen.getByLabelText('ETHUSDT · binance-spot · 5m')).toBeVisible();
+    expect(screen.getByText('Биды 2,35% · Аски 2,60%')).toBeVisible();
+    expect(screen.queryByText('Биды 0,26% · Аски 0,09%')).toBeNull();
     expect(requests('anomalies')).toHaveLength(0);
     expect(requests('depth?')).toHaveLength(2);
     expect(requests('depth?')[1][0]).toContain('symbol=ETHUSDT&interval=5m');
@@ -542,6 +546,7 @@ describe('OrderflowPage', () => {
 
     fireEvent.click(screen.getByText('Z-score'));
     expect(sliders()).toEqual(history);
+    expect(screen.queryByText(/Биды 0,26%/)).toBeNull();
     expect(screen.queryByText('Диапазоны и цвета')).not.toBeInTheDocument();
     expect(screen.queryByText('Сбросить Z-score')).not.toBeInTheDocument();
 

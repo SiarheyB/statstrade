@@ -35,6 +35,8 @@ export async function readDepth(
   return db.$queryRaw<Reading[]>`
     WITH depth AS (
       SELECT exchange, ${group} AS t, count(*)::int AS samples,MAX(bucket) AS latest,
+        MAX("bidDepthBps") FILTER (WHERE bucket=${new Date(minute)}) AS "bidDepthBps",
+        MAX("askDepthBps") FILTER (WHERE bucket=${new Date(minute)}) AS "askDepthBps",
         CASE WHEN MIN(epoch)=MAX(epoch) THEN MIN(epoch) END AS epoch,
         SUM("tradeCount") AS prints, SUM("tradeDelta")::float8 AS delta,
         bit_and(mask) AS mask, ARRAY[${averages}] AS levels,
@@ -50,7 +52,7 @@ export async function readDepth(
       WHERE symbol=${symbol} AND exchange IN (${Prisma.join(EXCHANGES)}) AND interval=${interval}
         AND t BETWEEN ${new Date(from)} AND ${new Date(minute)}
     )
-    SELECT exchange,t, d.levels,d.mask,d.epoch,d.samples,d.latest,
+    SELECT exchange,t, d.levels,d.mask,d.epoch,d.samples,d.latest,d."bidDepthBps",d."askDepthBps",
            COALESCE(k.o,d.o) AS o, COALESCE(k.h,d.h) AS h, COALESCE(k.l,d.l) AS l, COALESCE(k.c,d.c) AS c,
            f.buy,f.sell,f.trades,
            CASE WHEN d.prints=f.trades THEN d.delta END AS "tradeDelta"
@@ -123,11 +125,17 @@ export function createDepthReader(read = readDepth, profile = readProfile) {
       minute,
       profileAt,
       refreshedAt,
-      panels: EXCHANGES.map((exchange) => ({
-        exchange,
-        bars: calculatePanel(rows, exchange, interval, minute),
-        profile: bins.filter((b) => b.exchange === exchange).map((b) => [b.price, +b.delta.toPrecision(6)]),
-      })),
+      panels: EXCHANGES.map((exchange) => {
+        // Never reuse an earlier minute's coverage when the current book is unavailable.
+        const latest = tail.find(r => r.exchange === exchange && r.latest?.getTime() === minute);
+        const bid = latest?.bidDepthBps, ask = latest?.askDepthBps;
+        return {
+          exchange,
+          coverage: bid != null && ask != null ? [bid, ask] : undefined,
+          bars: calculatePanel(rows, exchange, interval, minute),
+          profile: bins.filter((b) => b.exchange === exchange).map((b) => [b.price, +b.delta.toPrecision(6)]),
+        };
+      }),
     };
   };
 }

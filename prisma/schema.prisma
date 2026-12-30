@@ -682,6 +682,8 @@ model ObDepthMinute {
   c        Float
   tradeCount Int?
   tradeDelta Int?
+  bidDepthBps Int? @db.SmallInt
+  askDepthBps Int? @db.SmallInt
 
   @@id([symbol, exchange, bucket])
 }

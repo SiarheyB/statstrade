@@ -242,6 +242,10 @@
 .summary > button {
   flex-shrink: 0;
 }
+.coverage {
+  color: var(--violet);
+  font-variant-numeric: tabular-nums;
+}
 .zone,
 .zoneLine,
 .zoneSide {
@@ -474,6 +478,21 @@
     border: 0;
   }
 }
+@container (max-width:620px) {
+  .page .summary[data-zones="true"] {
+    min-height: 54px;
+  }
+  .page .summary:has(.coverage) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .coverage {
+    order: 1;
+    flex-basis: 100%;
+    font-size: 11px;
+    line-height: 15px;
+  }
+}
 @container (max-width:520px) {
   .summary:has(.zone) > :is(.coin, strong, .timeframe) {
     display: none;
@@ -481,9 +500,6 @@
   .zone {
     padding: 0;
     border: 0;
-  }
-  .page .summary[data-zones="true"] {
-    min-height: 54px;
   }
   .zoneLine {
     gap: 0 7px;

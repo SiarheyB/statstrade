@@ -36,6 +36,8 @@ export type Reading = {
   epoch: number | null;
   samples: number | null;
   latest?: Date | null;
+  bidDepthBps?: number | null;
+  askDepthBps?: number | null;
 };
 export type DepthBar = {
   t: number;
@@ -47,7 +49,13 @@ export type DepthBar = {
   z: (number | null)[] | null;
   history: number;
 };
-export type Panel = { exchange: Venue; bars: DepthBar[]; profile?: [number, number][] };
+export type Panel = {
+  exchange: Venue;
+  bars: DepthBar[];
+  profile?: [number, number][];
+  /** Guaranteed bid and ask coverage in basis points for the last closed minute. */
+  coverage?: [number, number];
+};
 export type DepthFrame = {
   tapeEnabled?: boolean;
   imbalanceEnabled?: boolean;
@@ -162,6 +170,7 @@ export function compactUpdate(frame: DepthFrame, since: number): DepthFrame {
     ...frame,
     panels: frame.panels.map((p) => ({
       exchange: p.exchange,
+      coverage: p.coverage,
       bars: p.bars.filter((b) => b.t >= start),
       ...(since + MINUTE < frame.profileAt ? { profile: p.profile } : {}),
     })),

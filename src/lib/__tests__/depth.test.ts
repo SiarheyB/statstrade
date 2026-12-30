@@ -63,6 +63,7 @@ it("merges incremental responses, drops expired bars and preserves a matching pr
     panels: [
       {
         exchange: "binance-spot",
+        coverage: [26, 32],
         bars: calculatePanel(history, "binance-spot", "1m", minute),
         profile: [[100, 2]],
       },
@@ -74,6 +75,8 @@ it("merges incremental responses, drops expired bars and preserves a matching pr
   expect(delta.panels[0].bars.length).toBeLessThan(8);
   expect(delta.panels[0].profile).toBeUndefined();
   expect(mergeDepth(a, delta)).toEqual(b);
+  const noCoverage = { ...delta, panels: delta.panels.map((p) => ({ ...p, coverage: undefined })) };
+  expect(mergeDepth(a, noCoverage).panels[0].coverage).toBeUndefined();
   const restricted = { ...delta, tapeEnabled: false };
   expect(mergeDepth({ ...a, tapeEnabled: true }, restricted)).toEqual(restricted);
   expect(compactUpdate(b, end - 10 * MINUTE)).toEqual(b);

@@ -29,6 +29,14 @@ it("SQL averages USDT without filling gaps, isolates venues, uses candles, retai
     expect(last.price).toEqual([99, 104, 96, 101]);
     expect(last.flow).toEqual([7, 3, 12]);
     expect(last.tradeDelta).toBeNull();
+    await tx.$executeRaw`UPDATE "ObDepthMinute" SET "bidDepthBps"=26, "askDepthBps"=32
+      WHERE bucket='2026-02-10 01:04Z'`;
+    const load = createDepthReader((...args) => readDepth(args[0], args[1], args[2], args[3], tx), async () => []);
+    const frame = await load("BTCUSDT", "5m", t + 4 * MINUTE);
+    expect(frame.panels[0].coverage).toBeUndefined();
+    expect(frame.panels[1].coverage).toEqual([26, 32]);
+    const next = await load("BTCUSDT", "5m", t + 5 * MINUTE);
+    expect(next.panels[1].coverage).toBeUndefined();
     await tx.$executeRaw`UPDATE "ObDepthMinute" SET "tradeCount"=2,"tradeDelta"=-2`;
     const missing = await readDepth("BTCUSDT", "5m", t, t + 4 * MINUTE, tx);
     expect(calculatePanel(missing, "binance-spot", "5m", t + 4 * MINUTE).at(-1)?.tradeDelta).toBeNull();
