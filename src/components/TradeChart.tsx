@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChartRuler } from "@/components/ChartRuler";
 import type { SerializedTrade } from "@/lib/types";
 import { fmtPrice, fmtPct } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
@@ -80,7 +81,8 @@ function isForex(market: string): boolean {
 }
 
 export function TradeChart({ trade }: { trade: SerializedTrade }) {
-  const { t } = useI18n();
+  const { t, locale = "ru" } = useI18n();
+  const svgRef = useRef<SVGSVGElement>(null);
 
   const schematic = useMemo(() => buildSchematic(trade), [trade]);
   const [data, setData] = useState<Candle[] | null>(
@@ -288,8 +290,8 @@ export function TradeChart({ trade }: { trade: SerializedTrade }) {
 
   return (
     <div>
-      <div style={{ height: H }} className="w-full">
-        <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="100%">
+      <div style={{ height: H }} className="w-full relative">
+        <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} width="100%" height="100%" preserveAspectRatio="none">
           {/* gridlines + y labels */}
           {ticks.map((p, i) => (
             <g key={i}>
@@ -387,6 +389,11 @@ export function TradeChart({ trade }: { trade: SerializedTrade }) {
             />
           ))}
         </svg>
+        {real && <ChartRuler key={trade.id} target={svgRef} locale={locale}
+          plot={{
+            bars: candles, width: W, height: H, left: PAD_L, right: PAD_L + PLOT_W,
+            top: PAD_T, bottom: PAD_T + PLOT_H, min: dLo, max: dHi, x: cx,
+          }}/>}
       </div>
 
       <div className="mt-1 flex items-center justify-between text-[10px] text-faint">

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ChartRuler } from "@/components/ChartRuler";
 import { Eye, EyeOff, SlidersHorizontal, Maximize2, Minimize2 } from "lucide-react";
 import { useChartGestures, type Navigation } from "./useChartGestures";
 import { scaleTime, type sliceWindow } from "./viewport";
@@ -151,6 +152,11 @@ export function DepthChart({
           role="img"
           aria-label={name}
         />
+        {model.hasPrices && <ChartRuler key={name} target={gestures.ref} locale={locale} onStart={() => hover(null)}
+          plot={{
+            bars, width: g.w, height: g.h, left: g.left, right: g.right, top: model.y(model.max),
+            bottom: model.y(model.min), min: model.min, max: model.max, x: g.x,
+          }}/>}
         <div className={s.priceAxis} style={{ left: g.right, height: g.price }} aria-hidden="true" />
         <div className={s.timeAxis} aria-hidden="true" />
         {settings.indicators && <div className={s.strips} style={{ top: g.price }} aria-hidden="true" />}

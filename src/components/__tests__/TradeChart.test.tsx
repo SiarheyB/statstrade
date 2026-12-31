@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
+import { candlesLookReal } from '@/lib/analytics/exitAnalysis';
 import '@testing-library/jest-dom';
 import { TradeChart } from '@/components/TradeChart';
 
@@ -60,6 +61,18 @@ describe('TradeChart', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('measures bars with Shift on real trade candles', async () => {
+    vi.mocked(candlesLookReal).mockReturnValueOnce(true);
+    const candles = Array.from({ length: 5 }, (_, i) => [i * 60000, 50000, 51000, 49000, 50100]);
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ candles, fills: [] }) });
+    await act(async () => { render(<TradeChart trade={{ ...mockTrade, id: 'real' }} />); });
+    const chart = document.querySelector('svg')!;
+    vi.spyOn(chart, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 336, 168));
+    fireEvent.pointerDown(chart, { clientX: 63, clientY: 90, shiftKey: true });
+    fireEvent.pointerUp(chart, { clientX: 310, clientY: 60 });
+    expect(screen.getByText('Бары: 4, 4м')).toBeInTheDocument();
   });
 
   it('renders without crashing when trade data is provided', async () => {

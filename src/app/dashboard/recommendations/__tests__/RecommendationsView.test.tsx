@@ -178,6 +178,15 @@ describe("expanded setup card", () => {
     expect(chart.parentElement?.textContent).toContain("12.08.2026");
   });
 
+  it("measures bars with Shift in a scaled daily chart", async () => {
+    await openFirstCard();
+    const chart = await screen.findByRole("img", { name: /Дневной график/ });
+    vi.spyOn(chart, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 340, 160));
+    fireEvent.pointerDown(chart, { clientX: 5, clientY: 80, shiftKey: true });
+    fireEvent.pointerUp(chart, { clientX: 310, clientY: 40 });
+    expect(screen.getByText("Бары: 12, 12д")).toBeTruthy();
+  });
+
   it("shows OHLC and date for the bar under the cursor, and a crosshair", async () => {
     await openFirstCard();
     const chart = await screen.findByRole("img", { name: /Дневной график/ });

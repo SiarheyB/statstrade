@@ -134,6 +134,27 @@ describe('ForexView', () => {
     return canvases[0] as HTMLCanvasElement;
   }
 
+  it('measures bars with Shift without pinning, drawing or fetching', async () => {
+    const candles = makeCandles(60, 3600_000);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/forex?')
+      ? Response.json({ ...MAIN_DATA, candles, from: tms(candles[0].t), to: tms(candles[59].t) })
+      : routerFetch(url)));
+    const chart = await renderPage();
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    const calls = vi.mocked(fetch).mock.calls.length;
+    const start = { clientX: 280, clientY: 280, shiftKey: true };
+    const end = { clientX: 550, clientY: 145, shiftKey: true };
+    fireEvent.pointerDown(chart, start);
+    fireEvent.mouseDown(chart, start);
+    fireEvent.pointerMove(chart, end);
+    fireEvent.pointerUp(chart, end);
+    fireEvent.click(chart, end);
+    expect(screen.getByText(/^Бары: [1-9]/)).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByText(/^Бары:/)).toBeNull();
+  });
+
   it('renders without crashing once data is loaded', async () => {
     await renderPage();
     expect(document.querySelectorAll('canvas').length).toBeGreaterThanOrEqual(1);

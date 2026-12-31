@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { TrendingUp, RefreshCw, HelpCircle } from "lucide-react";
+import { ChartRuler, type RulerHandle } from "@/components/ChartRuler";
 import { useI18n } from "@/lib/i18n/provider";
 import { Select } from "@/components/Select";
 import { useTheme } from "@/components/ThemeProvider";
@@ -193,6 +194,7 @@ export default function ForexView() {
 
   // Canvas refs — identical rendering pipeline to /dashboard/orderflow (src/lib/candlestickChart.ts)
   const candleCanvasRef = useRef<HTMLCanvasElement>(null);
+  const ruler = useRef<RulerHandle>(null);
   const deltaCanvasRef = useRef<HTMLCanvasElement>(null);
   const baCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -651,6 +653,7 @@ function inferBinSize(levels: { price: number }[]): number {
     ctx.fillRect(0, 0, W, H);
 
     if (candles.length === 0) {
+      ruler.current?.project(null);
       ctx.fillStyle = CHART_COLORS.axisText;
       ctx.font = "14px system-ui";
       ctx.textAlign = "center";
@@ -685,6 +688,10 @@ function inferBinSize(levels: { price: number }[]): number {
     // xspan здесь — ширина окна в «торговом» времени: её ждут и drawCandlesticks
     // (считает ширину тела свечи), и обратный пересчёт X → время под курсором.
     const { sx, invX, cspan: xspan } = makeTimeProjection(timeAxis, t0, t1, plotX, plotW);
+    ruler.current?.project({
+      bars: candles, width: W, height: H, left: plotX, right: plotX + plotW, top: 0, bottom: plotH,
+      min: yMin, max: yMax, step: candleStep, x: i => sx(candles[i].t + candleStep / 2),
+    });
     const yspan = yMax - yMin || 1;
     const sy = (p: number) => plotH - ((p - yMin) / yspan) * plotH;
 
@@ -1053,6 +1060,7 @@ function inferBinSize(levels: { price: number }[]): number {
               onKeyDown={onKeyDown}
               onDoubleClick={onDouble}
             />
+            <ChartRuler key={chartKey} ref={ruler} target={candleCanvasRef} locale={locale} onStart={onLeave} />
             {loadingHistory && (
               <div className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-background/80 px-2 py-1 text-xs text-muted-foreground">
                 <RefreshCw className="h-3 w-3 animate-spin" />

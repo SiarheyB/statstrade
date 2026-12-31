@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
+import { ChartRuler, type RulerHandle } from "@/components/ChartRuler";
 import {
   Layers,
   RefreshCw,
@@ -323,6 +324,7 @@ export default function OrderflowPage() {
   useWakeLock();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ruler = useRef<RulerHandle>(null);
   const readout = useRef<ChartReadout<MapZone>>(null);
   const getProfile = useMemo(() => cacheVisibleProfile(profileFromFootprint), []);
   const studyValues = useRef<(index: number, band: number) => void>(null);
@@ -893,6 +895,7 @@ export default function OrderflowPage() {
       }
       if (!Number.isFinite(fYMin) || !Number.isFinite(fYMax)) {
         // Ни карты, ни свечей — рисовать нечего.
+        ruler.current?.project(null);
         return;
       }
       candleStep = candles.length > 1 ? candles[1].t - candles[0].t : (fullT1 - fullT0) / 40;
@@ -913,6 +916,10 @@ export default function OrderflowPage() {
     const yMax = v.y1;
     const xspan = t1 - t0 || 1;
     const sx = (ms: number) => plotX + ((ms - t0) / xspan) * plotW;
+    ruler.current?.project({
+      bars: candles, width: W, height: H, left: plotX, right: plotX + plotW, top: 0, bottom: plotH,
+      min: yMin, max: yMax, step: candleStep, x: i => sx(candles[i].t + candleStep / 2),
+    });
     const yspan = yMax - yMin || 1;
     const sy = (p: number) => plotH - ((p - yMin) / yspan) * plotH;
 
@@ -1449,6 +1456,7 @@ export default function OrderflowPage() {
                   onMouseDown={onDown} onMouseUp={onUp} onDoubleClick={onDouble}
                   onClick={onClick} onKeyDown={onKeyDown}
                 />
+                <ChartRuler key={marketKey} ref={ruler} target={canvasRef} locale={locale} onStart={onLeave} />
                 {(loadingHistory || overlaysLoading) && <div className={styles.loading}>
                   <RefreshCw size={13} className="animate-spin"/>
                   {t(loadingHistory ? "of.loadingHistory" : "of.loadingOverlays")}

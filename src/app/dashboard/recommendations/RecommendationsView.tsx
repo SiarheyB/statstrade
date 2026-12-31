@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { TrendingUp, TrendingDown, ChevronDown, ChevronUp, Download, Smartphone } from "lucide-react";
 import clsx from "clsx";
+import { ChartRuler } from "@/components/ChartRuler";
 import { useI18n } from "@/lib/i18n/provider";
 import { levelTypeLabel, signalLabel, directionLabel } from "@/lib/recommendations/labels";
 import { falseBreakoutBudget, returnMoveBudget, todayProgress, type MoveFeasibility } from "@/lib/recommendations/atrBudget";
@@ -308,6 +309,7 @@ function LevelSnapshot({
   levelAbovePrice: boolean;
 }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const { locale = "ru" } = useI18n();
   const [hover, setHover] = useState<{ index: number; y: number } | null>(null);
   if (candles.length === 0) return null;
 
@@ -508,6 +510,13 @@ function LevelSnapshot({
             );
           })()}
       </svg>
+      <div className="absolute inset-x-0 bottom-0 h-72 pointer-events-none">
+        <ChartRuler key={bsuAt} target={svgRef} locale={locale} onStart={() => setHover(null)}
+          plot={{
+            bars: candles, width, height, left: 0, right: chartW, top: padTop, bottom: height - padBottom,
+            min: lo, max: lo + span, x: i => (i + 0.5) * barW,
+          }}/>
+      </div>
     </div>
   );
 }

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
+import { ChartRuler, type RulerHandle } from "@/components/ChartRuler";
 import { Flame, RefreshCw, Maximize2, ShieldAlert } from "lucide-react";
 import SearchSelect from "@/components/SearchSelect";
 import FullscreenButton from "@/components/FullscreenButton";
@@ -144,6 +145,7 @@ export default function LiqMapPage() {
   useWakeLock();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ruler = useRef<RulerHandle>(null);
   const viewRef = useRef<View>({ x0: 0, x1: 1, y0: 0, y1: 1 });
   const dragRef = useRef<{ x: number; y: number } | null>(null);
   // Drag mode: over the right price axis → vertical (price) zoom; over the
@@ -323,6 +325,10 @@ export default function LiqMapPage() {
     ctx.textAlign = "center";
     ctx.fillStyle = CHART_COLORS.axisTextWeak;
     const n = hm.candles.length;
+    ruler.current?.project({
+      bars: hm.candles, width: W, height: H, left: plotX, right: plotX + plotW, top: 0, bottom: plotH,
+      min: v.y0, max: v.y1, x: i => sx((i + 0.5) / n),
+    });
     for (let i = 0; i <= 6; i++) {
       const tfrac = v.x0 + (i / 6) * xspan;
       const ci = Math.max(0, Math.min(n - 1, Math.floor(tfrac * n)));
@@ -733,6 +739,7 @@ export default function LiqMapPage() {
             onPointerUp={onPointerUp}
             onPointerLeave={onPointerLeave}
           />
+          <ChartRuler key={symbol + exchange + tf} ref={ruler} target={canvasRef} locale={locale} onStart={onPointerLeave} />
           {loading && (
             <div className="absolute inset-0 flex items-center justify-center text-sm text-faint bg-black/30">
               {t("common.loading")}

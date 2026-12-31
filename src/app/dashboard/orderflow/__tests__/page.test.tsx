@@ -187,6 +187,24 @@ describe('OrderflowPage', () => {
     return canvases[0] as HTMLCanvasElement;
   }
 
+  it('measures bars with Shift without pinning, drawing or fetching', async () => {
+    localStorage.setItem("orderflow.settings", JSON.stringify({ showLiq: false }));
+    const chart = await renderPage();
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    const calls = vi.mocked(fetch).mock.calls.length;
+    const start = { clientX: 280, clientY: 280, shiftKey: true };
+    const end = { clientX: 550, clientY: 145, shiftKey: true };
+    fireEvent.pointerDown(chart, start);
+    fireEvent.mouseDown(chart, start);
+    fireEvent.pointerMove(chart, end);
+    fireEvent.pointerUp(chart, end);
+    fireEvent.click(chart, end);
+    expect(screen.getByText(/^Бары: [1-9]/)).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByText(/^Бары:/)).toBeNull();
+  });
+
   it('restores symbol/exchange/timeframe chosen last time', async () => {
     localStorage.setItem('orderflow.settings', JSON.stringify({
       symbol: 'ETHUSDT', exchange: 'binance-spot', range: '1h', showDivergence: true,

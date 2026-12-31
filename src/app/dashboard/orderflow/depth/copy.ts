@@ -52,7 +52,7 @@ const ru = {
   latest: "К последнему бару",
   gestures:
     "Перетаскивайте график для перемещения, шкалы для растяжения. Колесо и два пальца меняют масштаб. Двойной щелчок по шкале сбрасывает её масштаб.",
-  hint: "Колесо — масштаб · Тяните за оси",
+  hint: "Shift + перетаскивание — линейка · Колесо — масштаб · Тяните за оси",
   depth: "Глубина",
   hide: "Скрыть зоны",
   show: "Показать зоны",
@@ -113,7 +113,7 @@ const en: typeof ru = {
   latest: "Go to latest bar",
   gestures:
     "Drag the chart to pan, drag axes to scale. Use the wheel or pinch to zoom. Double-click an axis to reset its scale.",
-  hint: "Wheel to zoom · Drag axes to scale",
+  hint: "Shift + drag to measure · Wheel to zoom · Drag axes to scale",
   depth: "Depth",
   hide: "Hide zones",
   show: "Show zones",

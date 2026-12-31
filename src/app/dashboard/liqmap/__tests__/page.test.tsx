@@ -85,6 +85,17 @@ describe('LiqMapPage', () => {
     });
   });
 
+  it('measures bars with Shift instead of panning the liquidation map', async () => {
+    await act(async () => { render(<LiqMapPage />); });
+    const chart = document.querySelector('canvas')!;
+    vi.spyOn(chart, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 900, 500));
+    Object.defineProperties(chart, { clientWidth: { value: 900 }, clientHeight: { value: 500 } });
+    await act(async () => { fireEvent.resize(window); await new Promise(requestAnimationFrame); });
+    fireEvent.pointerDown(chart, { clientX: 200, clientY: 120, shiftKey: true });
+    fireEvent.pointerUp(chart, { clientX: 710, clientY: 140 });
+    expect(screen.getByText(/^Бары: [1-9]/)).toBeInTheDocument();
+  });
+
   it('shows loading then renders canvas with data', async () => {
     await act(async () => {
       render(<LiqMapPage />);

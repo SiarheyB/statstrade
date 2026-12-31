@@ -196,7 +196,7 @@ const en: Dict = {
   "of.sideBuy": "Buy",
   "of.sideSell": "Sell",
   "of.onlyBigLimits": "Showing only limit orders ≥ {n} {coin}",
-  "of.zoomHint": "wheel = stretch time · wheel or drag on the price scale = stretch price · drag = pan · dblclick = reset",
+  "of.zoomHint": "Shift + drag to measure · wheel to zoom · wheel or drag on the price scale to adjust price · drag to pan · double-click to reset",
 
   // chart (общее для графиков форекса, карты ордеров и карты ликвидаций)
   "chart.fullscreen": "Fullscreen",
@@ -342,7 +342,7 @@ const en: Dict = {
   "liq.reset": "Reset",
   "liq.tipPrice": "Price",
   "liq.tipLiq": "Liquidation leverage",
-  "liq.zoomHint": "Scroll to zoom · drag to pan",
+  "liq.zoomHint": "Shift + drag to measure · scroll to zoom · drag to pan",
   "liq.legendLow": "Less",
   "liq.legendHigh": "More",
   "liq.disclaimer": "Estimate from price/volume and assumed leverage tiers (like any liquidation heatmap) — not exact positions.",
@@ -1891,7 +1891,7 @@ const ru: Dict = {
   "of.sideBuy": "Покупка",
   "of.sideSell": "Продажа",
   "of.onlyBigLimits": "Показаны только лимитные заявки от {n} {coin}",
-  "of.zoomHint": "колесо = растянуть по времени · колесо или перетаскивание на шкале цены = растянуть по цене · перетаскивание = сдвиг · двойной клик = сброс",
+  "of.zoomHint": "Shift + перетаскивание — линейка · колесо — масштаб времени · колесо или перетаскивание на шкале цены — масштаб цены · перетаскивание — сдвиг · двойной клик — сброс",
 
   // chart
   "chart.fullscreen": "Развернуть на весь экран",
@@ -2037,7 +2037,7 @@ const ru: Dict = {
   "liq.reset": "Сброс",
   "liq.tipPrice": "Цена",
   "liq.tipLiq": "Плечо ликвидации",
-  "liq.zoomHint": "Колесо — зум · перетаскивание — сдвиг",
+  "liq.zoomHint": "Shift + перетаскивание — линейка · колесо — масштаб · перетаскивание — сдвиг",
   "liq.legendLow": "Меньше",
   "liq.legendHigh": "Больше",
   "liq.disclaimer": "Оценка по цене/объёму и предполагаемым плечам (как любая карта ликвидаций) — не точные позиции.",

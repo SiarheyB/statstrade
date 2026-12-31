@@ -164,6 +164,17 @@ it("zooms both time scales locally, resets them, and keeps independent price sca
   expect(preset).toHaveAttribute("aria-pressed", "true");
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+it("measures bars with Shift on one depth chart without moving the other", async () => {
+  render(<Page />);
+  await act(async () => {});
+  const plot = screen.getAllByRole("img")[0].parentElement!;
+  vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 700));
+  fireEvent.pointerDown(plot, { clientX: 200, clientY: 130, shiftKey: true });
+  fireEvent.pointerUp(plot, { clientX: 420, clientY: 90 });
+  expect(screen.getByText(/^Бары: [1-9]/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "120" })).toHaveAttribute("aria-pressed", "true");
+});
+
 it("compresses the initial chart, handles two-pointer gestures and releases cancelled drags", async () => {
   render(<Page />);
   await act(async () => {});
