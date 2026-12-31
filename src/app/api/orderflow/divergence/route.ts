@@ -75,7 +75,7 @@ export async function GET(req: Request) {
 
   // Проверка кэша.
   const interval = url.searchParams.get("interval") ?? "1h";
-  const steps: Record<string, number> = { "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000, "12h": 43200000, "1d": 86400000, "1w": 604800000 };
+  const steps: Record<string, number> = { "1m": 60000, "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000, "12h": 43200000, "1d": 86400000, "1w": 604800000 };
   if (!Object.hasOwn(steps, interval)) return badRequest("Некорректный таймфрейм");
   const cacheKey = [symbol, exchange, periodKey, minStrength, lookbackBars, interval, minDivergenceBars, maxDivergenceBars].join(":");
   try {

@@ -246,6 +246,8 @@ services:
       EXCHANGES: ${OB_EXCHANGES:-binance-futures,binance-spot}
       SNAPSHOT_MS: ${OB_SNAPSHOT_MS:-2000}
       DEPTH_PCT: ${OB_DEPTH_PCT:-0.02}
+      OB_COMPACT: ${OB_COMPACT:-true}
+      OB_BOOK_CHUNK_MB: ${OB_BOOK_CHUNK_MB:-1024}
       NOISE_MIN_NOTIONAL: ${OB_NOISE_MIN_NOTIONAL:-50000}
       BIG_NOTIONAL: ${OB_BIG_NOTIONAL:-100000}
       # Сырые снапшоты. Их не читает ни один живой запрос — карта, B/A и профиль

@@ -8,6 +8,8 @@
 //   spot:    WS stream …@depth@100ms,  REST /api/v3/depth (limit 5000),
 //            непрерывность по U (U == u предыдущего + 1), поля pu нет.
 
+import { deflateSync, inflateSync } from "node:zlib";
+
 export function createOrderBook({ symbol, market = "futures", onResync, onError } = {}) {
   const sym = symbol.toLowerCase();
   const isSpot = market === "spot";
@@ -21,6 +23,8 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
   const bids = new Map();
   const asks = new Map();
 
+  let generation = 0;
+  let candidate = null, resumeTimer;
   let ws = null;
   let buffer = [];
   let synced = false;
@@ -204,6 +208,9 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
 
   async function snapshotAndSync() {
     if (closed) return;
+    const id = ++generation;
+    clearTimeout(resumeTimer);
+    candidate = null;
     cancelRefresh();
     resyncing = true;
     synced = false;
@@ -213,6 +220,7 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
       const res = await fetch(REST_URL, { headers: { accept: "application/json" } });
       if (!res.ok) throw new Error(`REST HTTP ${res.status}`);
       const snap = await res.json();
+      if (id !== generation || closed) return;
       setBounds(snapshotBounds(snap), false);
       nextRefresh = Math.max(nextRefresh, Date.now() + cooldown);
       snapLastUpdateId = snap.lastUpdateId;
@@ -235,10 +243,38 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
         }
       }
     } catch (err) {
+      if (id !== generation || closed) return;
       resyncing = false;
       onError?.(err);
-      setTimeout(snapshotAndSync, 1000);
+      setTimeout(() => { if (id === generation) void snapshotAndSync(); }, 1000);
     }
+  }
+
+  // A checkpoint is a candidate only. No level is published until the new
+  // socket proves continuity. Never merge a stale far side into a fresh book.
+  function checkpoint() {
+    if (!synced || !firstApplied || Date.now()-updatedAt>10000) return;
+    return deflateSync(JSON.stringify({
+      v:1, sym, market, updatedAt, lastU, epoch, bidFloor, askCeiling, lowTrigger, highTrigger,
+      bids:[...bids], asks:[...asks],
+    }), {level:1});
+  }
+
+  function restore(data) {
+    if (!data) return;
+    try {
+      const c = JSON.parse(inflateSync(data, {maxOutputLength: 16*1024*1024}).toString());
+      if (c.v !== 1 || c.sym !== sym || c.market !== market ||
+          !Number.isSafeInteger(c.lastU) || !Number.isSafeInteger(c.epoch) ||
+          !Number.isFinite(c.updatedAt) || Date.now()-c.updatedAt>30000 || Date.now()<c.updatedAt ||
+          ![c.bidFloor,c.askCeiling,c.lowTrigger,c.highTrigger].every(Number.isFinite) ||
+          !(c.bidFloor>0 && c.bidFloor<c.askCeiling)) return;
+      for (const levels of [c.bids,c.asks]) {
+        if (!Array.isArray(levels) || !levels.length ||
+            !levels.every(([p,q])=>Number.isFinite(+p) && +p>0 && Number.isFinite(q) && q>0)) return;
+      }
+      return c;
+    } catch { return; }
   }
 
   function onMessage(raw) {
@@ -249,6 +285,26 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
       return;
     }
     if (ev.e !== "depthUpdate") return;
+    if (candidate) {
+      const c = candidate;
+      if (ev.u <= c.lastU) return;
+      candidate = null;
+      clearTimeout(resumeTimer);
+      const contiguous = isSpot ? ev.U <= c.lastU+1 && ev.u >= c.lastU+1 : ev.pu === c.lastU;
+      if (!contiguous || !Number.isSafeInteger(ev.u) || Date.now()-c.updatedAt>30000) {
+        buffer.push(ev);
+        void snapshotAndSync();
+        return;
+      }
+      bids.clear();
+      asks.clear();
+      applySide(bids,c.bids);
+      applySide(asks,c.asks);
+      ({bidFloor,askCeiling,epoch,lowTrigger,highTrigger}=c);
+      applyEvent(ev);
+      firstApplied = synced = true;
+      return;
+    }
     if (!synced) {
       buffer.push(ev);
       return;
@@ -259,19 +315,26 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
     }
   }
 
-  function connect() {
+  function connect(data) {
     if (closed) return;
     ws = new WebSocket(WS_URL);
     ws.addEventListener("open", () => {
       buffer = [];
       synced = false;
-      snapshotAndSync();
+      candidate = restore(data);
+      data = null;
+      if (candidate) resumeTimer = setTimeout(snapshotAndSync, 3000);
+      else void snapshotAndSync();
     });
     ws.addEventListener("message", (e) => onMessage(e.data));
     ws.addEventListener("close", () => {
+      ++generation;
+      clearTimeout(resumeTimer);
+      candidate = null;
       cancelRefresh();
+      const saved = closed ? undefined : checkpoint();
       synced = false;
-      if (!closed) setTimeout(connect, 1000);
+      if (!closed) setTimeout(() => connect(saved), 1000);
     });
     ws.addEventListener("error", (e) => {
       onError?.(e?.message ? new Error(e.message) : new Error("ws error"));
@@ -281,6 +344,7 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
 
   function close() {
     closed = true;
+    clearTimeout(resumeTimer);
     cancelRefresh();
     try { ws?.close(); } catch {}
   }
@@ -306,6 +370,7 @@ export function createOrderBook({ symbol, market = "futures", onResync, onError 
     bids,
     asks,
     connect,
+    checkpoint,
     close,
     bestBid,
     bestAsk,

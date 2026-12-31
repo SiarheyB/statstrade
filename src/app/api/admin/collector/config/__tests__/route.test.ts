@@ -58,6 +58,16 @@ describe("admin/collector/config", () => {
       expect(res.status).toBe(400);
       expect(await res.json()).toHaveProperty("details");
     });
+    it("lets a manual threshold override the compact preset even at the original amount", async () => {
+      asAdmin();
+      const res = await PUT(adminReq("PUT", base, {
+        items: [{ symbol: "BTCUSDT", market: "spot", minCoins: 500 }],
+      }));
+      expect(res.status).toBe(200);
+      expect(mockPrisma.collectorConfig.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: { minCoins: 500, collectAll: false, compactDefault: false } }),
+      );
+    });
     it("returns 200 and upserts valid config", async () => {
       asAdmin();
       const res = await PUT(

@@ -1,6 +1,6 @@
 // Collector-сервис: для каждой пары (биржа × символ) поддерживает локальный
 // стакан, раз в SNAPSHOT_MS бинует уровни по цене в пределах ±DEPTH_PCT от mid,
-// фильтрует шум и пишет агрегаты в Postgres (таблица ObSnapshot). Периодически
+// пишет сжатые блоки и минутные итоги либо строки ObSnapshot. Периодически
 // чистит данные старше RETENTION_DAYS. Поднимает HTTP healthcheck на PORT.
 //
 // Запуск:  node collector/index.mjs   (нужен DATABASE_URL)
@@ -16,6 +16,8 @@ import { createTradeFeed } from "./trades.mjs";
 import { prunePartitionedTables } from "./prune.mjs";
 import { rollupCascade as runCascade } from "./cascade.mjs";
 import { flushOne, withTx as withTxPool, insertChunked, startMinuteFlush } from "./flush.mjs";
+import { bookThreshold, storeBook, pruneBlocks, pruneMinutes, minuteRetentionDays } from "./bookBlocks.mjs";
+import { archiveDepth } from "./depthArchive.mjs";
 import { createDepth } from "./depth.mjs";
 // pool один на модуль — прибиваем его к withTx, чтобы вызовы не таскали аргумент.
 const withTx = (fn) => withTxPool(pool, fn);
@@ -25,6 +27,7 @@ const cfg = {
   exchanges: (process.env.EXCHANGES ?? "binance-futures").split(",").map((s) => s.trim()).filter(Boolean),
   binSize: Number(process.env.BIN_SIZE ?? 25),
   snapshotMs: Number(process.env.SNAPSHOT_MS ?? 2000),
+  bookBudget: Number(process.env.OB_BOOK_CHUNK_MB ?? 1024) * 1024 * 1024,
   depthPct: Number(process.env.DEPTH_PCT ?? 0.02),
   // retentionDays (RETENTION_DAYS / OB_RETENTION_DAYS в docker-compose) —
   // реальный и единственный порог очистки ObSnapshot. Раньше в pruneOld()
@@ -77,13 +80,28 @@ function bearerOk(header, token) {
 }
 
 const pool = new pg.Pool({ connectionString: cfg.databaseUrl, max: 4 });
-const depth = createDepth(pool, cfg.snapshotMs);
+let archiveReady = false;
+let bookStorage;
+let schemaReady = false;
+const depth = createDepth(pool, cfg.snapshotMs, () => schemaReady);
+const supported = (symbol, exchange) => ["BTCUSDT","ETHUSDT"].includes(symbol) &&
+  ["binance-futures","binance-spot"].includes(exchange);
+async function checkArchive() {
+  if (schemaReady) return;
+  try {
+    const result = await pool.query(`SELECT to_regclass('"ObDayLevels"') IS NOT NULL AS ready`);
+    schemaReady = result.rows[0].ready;
+    if (!schemaReady || process.env.OB_COMPACT === "false") return;
+    archiveReady = true;
+  } catch (e) { console.error("[archive]", e.message); }
+}
 const RUN_MS = Number(process.env.RUN_MS ?? 0);
 
 // === Свечи (OHLCV) ===
 // Таймфреймы свечей, которые собираем. Совпадает с TF_MS в API-роуте orderflow.
-const CANDLE_INTERVALS = ["5m", "15m", "1h", "4h", "12h", "1d", "1w"];
+const CANDLE_INTERVALS = ["1m", "5m", "15m", "1h", "4h", "12h", "1d", "1w"];
 const CANDLE_MS = {
+  "1m": 60_000,
   "5m": 5 * 60_000,
   "15m": 15 * 60_000,
   "1h": 60 * 60_000,
@@ -118,7 +136,9 @@ async function fetchAndStoreCandlesFor(symbol, exchange, interval) {
   if (!urlBase) return; // неподдерживаемая биржа — пропускаем
 
   const now = Date.now();
-  const retentionStart = now - cfg.candleRetentionDays * 86_400_000;
+  // Do not backfill a year of minute bars on the first start.
+  const days = interval === "1m" ? Math.min(7,cfg.candleRetentionDays) : cfg.candleRetentionDays;
+  const retentionStart = now - days * 86_400_000;
   const intervalMs = CANDLE_MS[interval] ?? 3600_000;
 
   // Последняя свеча в БД
@@ -162,14 +182,15 @@ async function fetchAndStoreCandlesFor(symbol, exchange, interval) {
   // запрашиваем, чтобы обновить h/l/c/v через ON CONFLICT DO UPDATE.
   if (lastTs > 0 && now - lastTs < 30_000 && startMs === lastTs) return;
 
-  // Binance limit = 1500 свечей. Если окно шире — тянем последовательно.
+  const limit = exchange === "binance-spot" ? 1000 : 1500;
+  // Если окно шире лимита, тянем последовательно.
   //
   // endTime всегда = now (а не fromMs + intervalMs*1500!) — иначе при глубоком
   // CANDLE_RETENTION_DAYS и узком таймфрейме (5m/15m/...) первый запрос
   // попадает в окно, целиком лежащее РАНЬШЕ даты листинга символа на бирже
   // (например, retentionStart ~2012 год для BTCUSDT, который торгуется с
   // 2017/2019) — Binance корректно отвечает пустым массивом just для этого
-  // узкого отрезка, а не "истории вообще нет". limit=1500 и так ограничивает
+  // узкого отрезка, а не "истории вообще нет". limit и так ограничивает
   // объём ответа, поэтому сужать endTime не нужно: с endTime=now пустой ответ
   // означает "данных дальше действительно нет", а не "не туда заглянули".
   // Для широких интервалов (1w — окно ~28 лет) это ничего не меняло, там
@@ -177,7 +198,7 @@ async function fetchAndStoreCandlesFor(symbol, exchange, interval) {
   let fromMs = startMs;
   let total = 0;
   while (fromMs < now) {
-    const url = `${urlBase}?symbol=${symbol}&interval=${interval}&startTime=${fromMs}&endTime=${now}&limit=1500`;
+    const url = `${urlBase}?symbol=${symbol}&interval=${interval}&startTime=${fromMs}&endTime=${now}&limit=${limit}`;
     let res;
     try {
       res = await fetch(url);
@@ -228,8 +249,9 @@ async function fetchAndStoreCandlesFor(symbol, exchange, interval) {
     }
     total += raw.length;
     // Двигаем fromMs на последний timestamp полученной свечи
-    fromMs = Number(raw[raw.length - 1][0]) + 1;
-    if (fromMs >= now) break;
+    const next = Number(raw[raw.length - 1][0]) + intervalMs;
+    if (!(next > fromMs) || raw.length < limit) break;
+    fromMs = next;
   }
   if (total > 0) {
     console.log(`[candles] ${exchange}:${symbol} ${interval}: +${total} свечей`);
@@ -255,6 +277,7 @@ async function fetchAndStoreCandles() {
     for (const exchange of CANDLE_EXCHANGES) {
       for (const symbol of cfg.symbols) {
         for (const interval of CANDLE_INTERVALS) {
+          if (interval === "1m" && !supported(symbol, exchange)) continue;
           const key = `${exchange}|${symbol}|${interval}`;
           if (seen.has(key)) continue;
           seen.add(key);
@@ -414,21 +437,22 @@ const DEFAULT_MIN_COINS = {
   "ETHUSDT|spot": 5000, "ETHUSDT|futures": 5000,
 };
 const marketOf = (exchange) => (String(exchange).endsWith("-futures") ? "futures" : "spot");
-let minCoinsMap = new Map(Object.entries(DEFAULT_MIN_COINS));
+let minCoinsMap = new Map();
 // Возвращает: "all" (писать все уровни без фильтров) | число (порог в монетах)
 // | null (порога нет → шумовой фильтр по нотионалу).
 function minCoinsFor(symbol, exchange) {
-  const v = minCoinsMap.get(`${symbol}|${marketOf(exchange)}`);
-  if (v === "all") return "all";
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
+  const key = `${symbol}|${marketOf(exchange)}`;
+  return bookThreshold(minCoinsMap.get(key), archiveReady && supported(symbol, exchange), DEFAULT_MIN_COINS[key]);
 }
 async function loadCollectorConfig() {
   try {
-    const r = await pool.query(`SELECT "symbol", "market", "minCoins", "collectAll" FROM "CollectorConfig"`);
-    const m = new Map(Object.entries(DEFAULT_MIN_COINS));
+    // Older schemas lack compactDefault. The small table works in both
+    // versions even when the migration races this settings refresh.
+    const r = await pool.query('SELECT * FROM "CollectorConfig"');
+    const m = new Map();
     for (const row of r.rows) {
       const key = `${String(row.symbol).toUpperCase()}|${row.market === "futures" ? "futures" : "spot"}`;
-      m.set(key, row.collectAll ? "all" : Number(row.minCoins));
+      m.set(key, row);
     }
     minCoinsMap = m;
   } catch (err) {
@@ -504,17 +528,22 @@ function metricFor(tag) {
 
 function rowsForFeed(feed, t) {
   const { book, binSize } = feed;
-  if (!book.synced) return { rows: [], mid: null };
+  if (!book.synced || (supported(feed.symbol,feed.exchange) && (!book.updatedAt || +t-book.updatedAt>10000))) return { rows: [], mid: null };
   const bb = book.bestBid();
   const ba = book.bestAsk();
   if (!bb || !ba) return { rows: [], mid: null };
   const mid = (bb.price + ba.price) / 2;
-  const lo = mid * (1 - cfg.depthPct);
-  const hi = mid * (1 + cfg.depthPct);
+  if (!(bb.price>0 && ba.price>bb.price)) return {rows:[],mid:null};
+  // Include all observed density up to the last Z-score band on the four feeds.
+  const span = archiveReady && supported(feed.symbol, feed.exchange) ?
+    Math.max(cfg.depthPct, 0.08) : cfg.depthPct;
+  const lo = mid * (1-span);
+  const hi = mid * (1+span);
   const sample = depth.start(feed, +t, bb.price, ba.price);
   const bidBins = binSide(book.bids, lo, hi, binSize, sample?.bid);
   const askBins = binSide(book.asks, lo, hi, binSize, sample?.ask);
   sample?.finish();
+  const minCoins = minCoinsFor(feed.symbol, feed.exchange);
   const centers = new Set([...bidBins.keys(), ...askBins.keys()]);
   const out = [];
   for (const c of centers) {
@@ -524,7 +553,6 @@ function rowsForFeed(feed, t) {
     // «Только крупные лимитки»: для символов с порогом в монетах фильтруем по нему
     // (напр. ≥500 BTC), порог свой на рынок (spot/futures); "all" — писать все
     // уровни без фильтров; иначе — прежний фильтр шума по нотионалу ($).
-    const minCoins = minCoinsFor(feed.symbol, feed.exchange);
     if (minCoins !== "all") {
       if (minCoins != null ? totalCoins < minCoins : totalCoins * c < cfg.noiseMinNotional) continue;
     }
@@ -537,15 +565,18 @@ function rowsForFeed(feed, t) {
 // БД, когда минута завершилась (см. flushRollup). Ключ бакета — `${symbol}|${exchange}|${bucketMs}`.
 const rollup = new Map(); // key -> { symbol, exchange, bucketMs, snaps, midSum, prices: Map<price,{vol,bid,ask}> }
 
-function accumulateRollup(symbol, exchange, t, rows, mid) {
+function accumulateRollup(symbol, exchange, t, rows, mid, compact = false) {
   if (mid == null || rows.length === 0) return;
   const bucketMs = Math.floor(t.getTime() / 60_000) * 60_000;
-  const key = `${symbol}|${exchange}|${bucketMs}`;
+  // Compression can activate mid-minute during deployment. Keep a
+  // separate fragment so unfiltered data never goes to the legacy writer.
+  const key = `${symbol}|${exchange}|${bucketMs}|${compact}`;
   let e = rollup.get(key);
   if (!e) {
-    e = { symbol, exchange, bucketMs, snaps: 0, midSum: 0, prices: new Map() };
+    e = { symbol, exchange, bucketMs, snaps: 0, midSum: 0, frames: compact ? [] : null, prices: new Map() };
     rollup.set(key, e);
   }
+  if (e.frames) e.frames.push({t:+t,levels:rows.map(r=>[r[3],r[4],r[5]])});
   e.snaps += 1;
   e.midSum += mid;
   for (const r of rows) {
@@ -558,6 +589,7 @@ function accumulateRollup(symbol, exchange, t, rows, mid) {
     cell.ask += ask;
     e.prices.set(price, cell);
   }
+  return !!e.frames;
 }
 
 // То же для ленты сделок (ObTradeRollup): дельта/CVD и «скорость ленты»
@@ -648,46 +680,28 @@ async function flushRollup(now) {
   await flushTradeRollup(curBucket);
   await depth.flush(curBucket);
   await flushFootprintRollup(now);
+  await flushBooks(curBucket);
+}
+
+async function flushBooks(curBucket) {
   for (const [key, e] of rollup) {
     if (e.bucketMs >= curBucket) continue;
     if (e.snaps === 0 || e.prices.size === 0) { rollup.delete(key); continue; }
-    const bucket = new Date(e.bucketMs);
-    const priceRows = [...e.prices].map(([price, cell]) => [
-      e.symbol, e.exchange, bucket, price, cell.vol, cell.bid, cell.ask,
-    ]);
-    // Счётчик снапшотов и сами цены — В ОДНОЙ транзакции. Порознь было так:
-    // счётчик записался, цены упали — и колонка карты за эту минуту пустая при
-    // ненулевом snaps, то есть средняя «высота стены» за час и сутки занижена.
-    // А с повторной попыткой (upsert складывает) счётчик ещё и удвоился бы.
-    await flushOne(rollup, key, e, "flush", () =>
-      withTx(async (client) => {
-        await client.query(
-          `INSERT INTO "ObRollupBucket" ("symbol","exchange","bucket","snaps","midSum")
-           VALUES ($1,$2,$3,$4,$5)
-           ON CONFLICT ("symbol","exchange","bucket")
-           DO UPDATE SET "snaps" = "ObRollupBucket"."snaps" + EXCLUDED."snaps",
-                         "midSum" = "ObRollupBucket"."midSum" + EXCLUDED."midSum"`,
-          [e.symbol, e.exchange, bucket, e.snaps, e.midSum],
-        );
-        await insertChunked(
-          client, "ObSnapshotRollup",
-          ["symbol", "exchange", "bucket", "price", "volSum", "bidSum", "askSum"], priceRows,
-          `ON CONFLICT ("symbol","exchange","bucket","price")
-           DO UPDATE SET "volSum" = "ObSnapshotRollup"."volSum" + EXCLUDED."volSum",
-                         "bidSum" = "ObSnapshotRollup"."bidSum" + EXCLUDED."bidSum",
-                         "askSum" = "ObSnapshotRollup"."askSum" + EXCLUDED."askSum"`,
-        );
-      }),
+    await flushOne(rollup, key, e, "book", () =>
+      withTx(client => storeBook(client, e, binSizeFor(e.symbol))),
     );
   }
 }
 
 // Последний снапшот стакана — одна строка на (symbol, exchange), перезаписывается
-// на каждом тике. Профиль текущего стакана читает её по PK вместо поиска MAX(t)
+// раз в 10 секунд для архивируемых потоков. Профиль читает её по PK вместо MAX(t)
 // по сырому ObSnapshot на каждый опрос orderflow.
+const latestAt = new Map();
 async function writeLatestBooks(books) {
   for (const [symbol, exchange, t, mid, rows] of books) {
     if (mid == null || rows.length === 0) continue;
+    const key = symbol + "|" + exchange;
+    if (archiveReady && supported(symbol, exchange) && +t - (latestAt.get(key) ?? 0) < 10_000) continue;
     // Формат тот же, что уходит в ObSnapshot: [symbol, exchange, t, price, bid, ask].
     const levels = rows.map((r) => ({ price: r[3], bidVol: r[4], askVol: r[5] }));
     try {
@@ -698,6 +712,7 @@ async function writeLatestBooks(books) {
          DO UPDATE SET "t" = EXCLUDED."t", "mid" = EXCLUDED."mid", "levels" = EXCLUDED."levels"`,
         [symbol, exchange, t, mid, JSON.stringify(levels)],
       );
+      latestAt.set(key, +t);
     } catch (err) {
       console.error(`[write] ObLatestBook ошибка ${symbol}|${exchange}: ${err.message}`);
     }
@@ -730,14 +745,16 @@ async function writeSnapshotOnce() {
   const t = new Date();
   const rows = [];
   const latestBooks = [];
+  let observed = 0;
   for (const feed of feeds) {
     const { rows: r, mid } = rowsForFeed(feed, t);
     const m = metricFor(`${feed.exchange}:${feed.symbol}`);
+    observed += r.length;
     m.obRows += r.length;
     m.obLastBins = r.length;
     m.lastWriteAt = t.toISOString();
-    rows.push(...r);
-    accumulateRollup(feed.symbol, feed.exchange, t, r, mid);
+    const compact = archiveReady && supported(feed.symbol, feed.exchange);
+    if (!accumulateRollup(feed.symbol,feed.exchange,t,r,mid,compact)) rows.push(...r);
     latestBooks.push([feed.symbol, feed.exchange, t, mid, r]);
   }
   await writeLatestBooks(latestBooks);
@@ -846,7 +863,7 @@ async function writeSnapshotOnce() {
   // критического пути записи снапшотов.
 
   const synced = feeds.filter((f) => f.book.synced).length;
-  console.log(`[write] t=${t.toISOString()} ob=${rows.length} delta=${tRows.length} fp=${fpRows.length} big=${bigRows.length} feeds=${synced}/${feeds.length}`);
+  console.log(`[write] t=${t.toISOString()} ob=${observed} delta=${tRows.length} fp=${fpRows.length} big=${bigRows.length} feeds=${synced}/${feeds.length}`);
 }
 
 // Обслуживание дневных партиций (таблицы Ob* партиционированы по t, см.
@@ -1019,6 +1036,17 @@ async function pruneOld() {
   }
   pruneBusy = true;
   try {
+    await checkArchive();
+    if (schemaReady) {
+      // Only expire short-lived raw blocks. Minute totals share the existing
+      // bucket retention and are removed only after the hourly cascade.
+      try {
+        bookStorage = await pruneBlocks(pool, cfg.retentionDays, cfg.bookBudget);
+      } catch (err) {
+        console.error("[prune] blocks:",err.message);
+      }
+      await archiveDepth(pool).catch(err => console.error("[archive]",err.message));
+    }
     await depth.prune()
       .catch(err => console.error("[prune] depth:", err.message));
     for (const tbl of PARTITIONED_TABLES) {
@@ -1049,56 +1077,24 @@ async function pruneOld() {
     // противоположное задуманному.
     let rollupDeleted = 0;
     if (cfg.rollupRetention > 0) {
-    {
-      const r = await pool.query(
-        `DELETE FROM "ObSnapshotRollup" WHERE bucket < NOW() - ($1 || ' days')::interval`,
-        [String(cfg.rollupRetention)],
-      );
-      rollupDeleted += r.rowCount ?? 0;
-    }
-    {
-      const r = await pool.query(
-        `DELETE FROM "ObRollupBucket" WHERE bucket < NOW() - ($1 || ' days')::interval`,
-        [String(cfg.rollupRetention)],
-      );
-      rollupDeleted += r.rowCount ?? 0;
-    }
-    {
-      const r = await pool.query(
-        `DELETE FROM "ObTradeRollup" WHERE bucket < NOW() - ($1 || ' days')::interval`,
-        [String(cfg.rollupRetention)],
-      );
-      rollupDeleted += r.rowCount ?? 0;
-    }
-    {
-      const r = await pool.query(
-        `DELETE FROM "ObFootprintRollup" WHERE bucket < NOW() - ($1 || ' days')::interval`,
-        [String(cfg.rollupRetention)],
-      );
-      rollupDeleted += r.rowCount ?? 0;
-    }
-    }
-    // Минутный слой rollup — свой, более короткий ретеншн (см. cfg).
-    //
-    // Удаляем только то, что каскад УЖЕ свернул в часовой уровень: иначе
-    // минутные бакеты исчезли бы, не попав никуда, и в истории образовалась бы
-    // дыра. Поэтому граница — минимум из «сегодня минус N дней» и последнего
-    // свёрнутого часа.
-    let minuteDeleted = 0;
-    if (cfg.rollupMinuteRetention > 0) {
-      const { rows: c } = await pool.query(
-        `SELECT LEAST(
-                  NOW() - ($1 || ' days')::interval,
-                  COALESCE((SELECT MAX("bucket") FROM "ObSnapshotRollupH"), 'epoch'::timestamptz)
-                ) AS cutoff`,
-        [String(cfg.rollupMinuteRetention)],
-      );
-      const cutoff = c[0]?.cutoff;
-      for (const tbl of ["ObSnapshotRollup", "ObRollupBucket"]) {
-        const r = await pool.query(`DELETE FROM "${tbl}" WHERE bucket < $1`, [cutoff]);
-        minuteDeleted += r.rowCount ?? 0;
+      for (const table of ["ObTradeRollup", "ObFootprintRollup"]) {
+        const r = await pool.query(
+          `DELETE FROM "${table}" WHERE bucket < NOW() - ($1 || ' days')::interval`,
+          [String(cfg.rollupRetention)],
+        );
+        rollupDeleted += r.rowCount ?? 0;
       }
-      // Пятиминутный футпринт — по той же границе, но по своему каскаду.
+    }
+
+    // Оба срока хранения проходят одну проверку по каждому потоку и часу.
+    let minuteDeleted = 0;
+    const days = minuteRetentionDays(cfg.rollupMinuteRetention, cfg.rollupRetention);
+    if (days) {
+      const removed = await pruneMinutes(pool, new Date(Date.now() - days * 86_400_000));
+      minuteDeleted += removed.rowCount ?? 0;
+    }
+    if (cfg.rollupMinuteRetention > 0) {
+      // У пятиминутного футпринта свой каскад.
       const { rows: fc } = await pool.query(
         `SELECT LEAST(
                   NOW() - ($1 || ' days')::interval,
@@ -1112,7 +1108,7 @@ async function pruneOld() {
     if (minuteDeleted) {
       console.log(
         `[prune] минутный слой rollup: удалено ${minuteDeleted} строк ` +
-        `(хранение ${cfg.rollupMinuteRetention}д, часовой и дневной уровни не тронуты)`,
+        `(хранение стакана ${days}д, часовой и дневной уровни не тронуты)`,
       );
     }
 
@@ -1205,6 +1201,7 @@ const server = http.createServer(async (req, res) => {
         symbol: f.symbol,
         synced: f.book.synced,
         binSize: f.binSize,
+        minCoins: minCoinsFor(f.symbol, f.exchange),
         ...f.book.stats, // resyncCount, appliedCount, bidLevels, askLevels
         obRows: m.obRows,
         obLastBins: m.obLastBins,
@@ -1223,13 +1220,15 @@ const server = http.createServer(async (req, res) => {
       healthy: feeds.some((f) => f.book.synced),
       uptimeMs: now - startedAt,
       snapshotMs: cfg.snapshotMs,
-      depthPct: cfg.depthPct,
+      depthPct: archiveReady ? Math.max(0.08,cfg.depthPct) : cfg.depthPct,
+      compactBook: archiveReady,
+      bookStorage,
       retentionDays: cfg.retentionDays,
       tradeRetentionDays: cfg.tradeRetentionDays,
       candleRetentionDays: cfg.candleRetentionDays,
       noiseMinNotional: cfg.noiseMinNotional,
       bigNotional: cfg.bigNotional,
-      minCoins: Object.fromEntries(minCoinsMap),
+      minCoins: Object.fromEntries([...minCoinsMap].map(([key, row]) => [key, bookThreshold(row, false)])),
       epochs,
       feeds: feedMetrics,
     }));
@@ -1251,7 +1250,7 @@ const isMain = process.argv[1] && import.meta.url === `file://${process.argv[1]}
 // как VWAP бакета (живые данные пишут точный mid).
 async function backfillRollup() {
   try {
-    const exists = await pool.query(`SELECT 1 FROM "ObSnapshotRollup" LIMIT 1`);
+    const exists = await pool.query(`SELECT 1 FROM "ObRollupBucket" LIMIT 1`);
     if (exists.rowCount > 0) return;
     console.log("[rollup] бэкафилл из ObSnapshot…");
     await pool.query(`
@@ -1307,7 +1306,10 @@ async function backfillTradeRollup() {
 // Каскад агрегатов стакана (час и сутки поверх минутного rollup, часовой
 // футпринт поверх пятиминутного) живёт в ./cascade.mjs — там же разобрано,
 // почему границы периодов обязаны быть целыми и почему обрезка идёт в UTC.
-const rollupCascade = () => runCascade(pool);
+const rollupCascade = async () => {
+  if (schemaReady) await archiveDepth(pool).catch(err=>console.error("[archive]",err.message));
+  return runCascade(pool, {packed:schemaReady});
+};
 
 // ─── Уборка мусора обновлений (VACUUM) ─────────────────────────────────────
 //
@@ -1422,17 +1424,31 @@ console.log(
     `bin=$${cfg.binSize} snapshot=${cfg.snapshotMs}ms depth=±${cfg.depthPct * 100}% ` +
     `retention: snap=${cfg.retentionDays}d trades=${cfg.tradeRetentionDays}d candles=${cfg.candleRetentionDays}d`,
 );
-for (const f of feeds) f.book.connect();
+await checkArchive();
+await loadCollectorConfig();
+const checkpoints = new Map();
+if (archiveReady) {
+  try {
+    const {rows} = await pool.query(`SELECT symbol,exchange,data FROM "ObBookCheckpoint"
+      WHERE t >= now() - interval '30 seconds'`);
+    for (const r of rows) checkpoints.set(r.symbol+"|"+r.exchange,r.data);
+  } catch (e) { console.error("[resume]", e.message); }
+}
+for (const f of feeds) f.book.connect(checkpoints.get(f.symbol+"|"+f.exchange));
+checkpoints.clear();
 for (const tf of tradeFeeds) tf.trades.connect();
 
 setTimeout(backfillRollup, 5_000);
 
 // Пороги «крупных лимиток» — читаем сразу и обновляем каждые 30с (правки из админки).
-loadCollectorConfig();
-const configTimer = setInterval(loadCollectorConfig, 30_000);
+const configTimer = setInterval(() => { void checkArchive(); void loadCollectorConfig(); }, 30_000);
 
 const writeTimer = setInterval(writeSnapshot, cfg.snapshotMs);
-const stopFlush = startMinuteFlush(flushRollup);
+let flushing = false;
+const stopFlush = startMinuteFlush(async now => {
+  flushing = true;
+  try { await flushRollup(now); } finally { flushing = false; }
+});
 const pruneTimer = setInterval(pruneOld, 3600_000);
 // Каскад агрегатов. Раз в 5 минут: свежий час подхватывается быстро, а на
 // исторической глубине прогоны идут порциями, пока каскад не догонит минутный
@@ -1473,9 +1489,25 @@ async function shutdown() {
   clearInterval(configTimer);
   clearInterval(candleTimer);
   if (allPairsScanTimer) clearInterval(allPairsScanTimer);
-  for (const f of feeds) f.book.close();
+  const checkpoints = [];
+  for (const f of feeds) {
+    if (archiveReady && supported(f.symbol,f.exchange)) {
+      const data = f.book.checkpoint?.();
+      if (data) checkpoints.push([f.symbol,f.exchange,new Date(),data]);
+    }
+    f.book.close();
+  }
   for (const tf of tradeFeeds) tf.trades.close();
   server.close();
+  try {
+    if (checkpoints.length) await insertChunked(pool, "ObBookCheckpoint",
+      ["symbol","exchange","t","data"], checkpoints,
+      'ON CONFLICT(symbol,exchange) DO UPDATE SET t=EXCLUDED.t,data=EXCLUDED.data');
+  } catch (e) { console.error("[checkpoint]",e.message); }
+  // The fragment of the active minute has its own idempotency key.
+  // Never publish an unfinished depth minute as a complete observation.
+  while (writeBusy || flushing) await new Promise(resolve=>setTimeout(resolve,25));
+  await flushBooks(Infinity);
   await pool.end().catch(() => {});
   process.exit(0);
 }

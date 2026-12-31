@@ -519,7 +519,7 @@ describe("computeOrderflow: выбор уровня каскада", () => {
       .mockResolvedValue([]);
     await computeOrderflow("BTCUSDT", "binance-futures", from, to);
     expect(tablesOf(0)).toContain("ObRollupBucketD"); // спросили покрытие дневного
-    expect(tablesOf(1)).toContain("ObSnapshotRollupD"); // и читаем оттуда же
+    expect(tablesOf(1)).toContain("ObDayLevels"); // и читаем оттуда же
   });
 
   it("узкое окно читает минутную таблицу", async () => {
@@ -529,7 +529,7 @@ describe("computeOrderflow: выбор уровня каскада", () => {
       .mockResolvedValueOnce(covers(from, to))
       .mockResolvedValue([]);
     await computeOrderflow("BTCUSDT", "binance-futures", from, to);
-    expect(tablesOf(1)).toContain('"ObSnapshotRollup"');
+    expect(tablesOf(1)).toContain('"ObMinuteLevels"');
   });
 
   it("не берёт уровень, покрывающий лишь кусок окна", async () => {
@@ -547,7 +547,7 @@ describe("computeOrderflow: выбор уровня каскада", () => {
       .mockResolvedValue([]);
     const hm = await computeOrderflow("BTCUSDT", "binance-futures", from, to);
     expect(hm).not.toBeNull();
-    expect(tablesOf(3)).toContain('"ObSnapshotRollup"');
+    expect(tablesOf(3)).toContain('"ObMinuteLevels"');
   });
 
   it("когда никто не покрывает окно целиком, берёт покрывающий больше", async () => {
@@ -562,7 +562,7 @@ describe("computeOrderflow: выбор уровня каскада", () => {
       .mockResolvedValue([]);
     const hm = await computeOrderflow("BTCUSDT", "binance-futures", from, to);
     expect(hm).not.toBeNull();
-    expect(tablesOf(3)).toContain("ObSnapshotRollupH");
+    expect(tablesOf(3)).toContain("ObHourLevels");
   });
 
   it("узкое окно в глубоком прошлом поднимается на часовой уровень", async () => {
@@ -578,7 +578,7 @@ describe("computeOrderflow: выбор уровня каскада", () => {
       .mockResolvedValue([]);
     const hm = await computeOrderflow("BTCUSDT", "binance-futures", from, to);
     expect(hm).not.toBeNull();
-    expect(tablesOf(2)).toContain("ObSnapshotRollupH");
+    expect(tablesOf(2)).toContain("ObHourLevels");
   });
 
   it("level в опциях перекрывает автоматический выбор", async () => {

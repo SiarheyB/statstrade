@@ -59,6 +59,7 @@ type CollectorMeta = {
     uptimeMs: number;
     snapshotMs: number;
     depthPct: number;
+    bookStorage?: { reserved: number; payload: number; budget: number; measuredAt: string };
     retentionDays: number;
     tradeRetentionDays: number;
     candleRetentionDays: number;
@@ -110,6 +111,7 @@ function fmtCleanup(ms: number | null, t: T): string {
 export default function AdminCollector() {
   const { t, locale } = useI18n();
   const nf = locale === "ru" ? "ru-RU" : "en-US";
+  const mib = (bytes: number) => (bytes / (1024 ** 2)).toLocaleString(nf, { maximumFractionDigits: 1 });
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null); // "symbol|exchange"
@@ -222,6 +224,17 @@ export default function AdminCollector() {
             <span className="text-muted">{t("admin.collector.uptime", { v: fmtUptime(col.data.uptimeMs, t) })}</span>
             <span className="text-muted">{t("admin.collector.snapshotEvery", { ms: col.data.snapshotMs })}</span>
             <span className="text-muted">{t("admin.collector.depth", { pct: (col.data.depthPct * 100).toFixed(1) })}</span>
+            {col.data.bookStorage && (
+              <span className="text-muted" title={t("admin.collector.storageHint", {
+                time: new Date(col.data.bookStorage.measuredAt).toLocaleString(nf),
+              })}>
+                {t("admin.collector.storage", {
+                  reserved: mib(col.data.bookStorage.reserved),
+                  used: mib(col.data.bookStorage.payload),
+                  limit: col.data.bookStorage.budget ? mib(col.data.bookStorage.budget) : "∞",
+                })}
+              </span>
+            )}
             <RetentionSpan
               label={t("admin.collector.retention", { days: col.data.retentionDays })}
               age={data?.retentionAges?.snapshot ?? null}

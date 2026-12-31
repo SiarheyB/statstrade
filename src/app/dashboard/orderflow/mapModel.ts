@@ -1,4 +1,4 @@
-import { EXCHANGES, MINUTE, SYMBOLS, INTERVALS, MINUTES, type Panel, type Interval } from "@/lib/depth";
+import { EXCHANGES, MINUTE, MIN_SAMPLES, SYMBOLS, INTERVALS, MINUTES, type Panel, type Interval } from "@/lib/depth";
 import { prefString } from "@/lib/chartPrefs";
 import type { Theme } from "@/lib/theme";
 import type { DeltaSeries, ObHeatmap } from "@/lib/orderflow";
@@ -18,6 +18,24 @@ export function availableIndicators(depth: boolean, tape: boolean, imbalance: bo
 export function marketSupport(symbol: string, exchange: string, range: string) {
   const market = !!prefString(symbol, SYMBOLS) && !!prefString(exchange, EXCHANGES);
   return { market, interval: market ? prefString(range, INTERVALS) : null };
+}
+
+// Older, valid zones must not conceal a current gap. The open candle
+// is deliberately excluded even when it already contains observations.
+export function depthHealth(bars: Panel["bars"], interval: Interval, minute: number) {
+  const end = minute + MINUTE;
+  const step = MINUTES[interval] * MINUTE;
+  const latest = bars.at(-1);
+  const closed = latest && latest.t + step > end ? bars.at(-2) : latest;
+  if (!closed?.levels) {
+    if (latest?.levels && !bars.slice(0,-1).some(b => b.levels))
+      return { kind: "warm", n: latest.history } as const;
+    return { kind: "missing" } as const;
+  }
+  if (closed.inner || closed.z?.some(z => z !== null)) return null;
+  if (!closed.mask && (!closed.history || !closed.z)) return { kind: "partial" } as const;
+  if (closed.history < MIN_SAMPLES) return { kind: "warm", n: closed.history } as const;
+  return { kind: "stable" } as const;
 }
 
 export function mapPrefs(p: Record<string, unknown> = {}) {
@@ -67,7 +85,7 @@ export function mapZones(
   return panel.bars.flatMap((bar) =>
     zones(bar, opts).map((zone) => ({
       ...zone,
-      volume: bar.levels?.[zone.band] ?? null,
+      volume: bar.inner?.[zone.band]?.[1] ?? bar.levels?.[zone.band] ?? null,
       start: bar.t,
       end: bar.t + step,
     })),

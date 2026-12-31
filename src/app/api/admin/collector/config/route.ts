@@ -53,7 +53,7 @@ export async function PUT(req: Request) {
       await prisma.collectorConfig.upsert({
         where: { symbol_market: { symbol: it.symbol, market: it.market } },
         create: { symbol: it.symbol, market: it.market, minCoins: it.minCoins, collectAll: it.collectAll },
-        update: { minCoins: it.minCoins, collectAll: it.collectAll },
+        update: { minCoins: it.minCoins, collectAll: it.collectAll, compactDefault: false },
       });
     }
     await recordAudit(session, "collector.config.update", {

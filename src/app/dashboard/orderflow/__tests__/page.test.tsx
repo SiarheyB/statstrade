@@ -383,11 +383,13 @@ describe('OrderflowPage', () => {
     fireEvent.click(screen.getByText('of.showLiq'));
     await pickOption('5m','1d');
     await act(async () => {});
-    expect(screen.getByRole('button',{name:'Z-score'})).toBeDisabled();
-    expect(screen.getByText('Z-score')).toHaveAttribute('title', expect.stringContaining('5m'));
-    expect(screen.getByRole('region', {name:'Параметры'}).children).toHaveLength(1);
-    expect(screen.queryByRole('button',{name:'Глубина 8%'})).not.toBeInTheDocument();
-    expect(requests('depth?')).toHaveLength(2);
+    expect(screen.getByRole('button',{name:'Z-score'})).toBeEnabled();
+    expect(requests('depth?')[2][0]).toContain('symbol=ETHUSDT&interval=1d');
+    for (const [prev,next] of [['1d','1w'],['1w','1m']]) {
+      await pickOption(prev,next);
+      await act(async () => {});
+      expect(requests('depth?').at(-1)?.[0]).toContain('symbol=ETHUSDT&interval='+next);
+    }
   });
 
   it('follows the candle with the study values and freezes both panels on click', async () => {

@@ -106,7 +106,8 @@ export async function getFeedFreshness(): Promise<FeedFreshness[]> {
     feeds.map((f) =>
       prisma
         .$queryRaw<{ last_t: Date | null }[]>`
-          SELECT max(t) AS last_t FROM "ObSnapshot"
+          SELECT greatest(max(t), (SELECT t FROM "ObLatestBook"
+            WHERE symbol=${f.symbol} AND exchange=${f.exchange})) AS last_t FROM "ObSnapshot"
           WHERE symbol = ${f.symbol} AND exchange = ${f.exchange}
             AND t > now() - ${FRESHNESS_WINDOW}::interval
         `

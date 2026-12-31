@@ -6,6 +6,9 @@ import type { MapZone } from "./mapModel";
 export const mapCopy = {
   ru: {
     ...copy.ru,
+    missingBar: "Недостаточно данных за последнюю закрытую свечу",
+    shallow: "Недостаточная глубина для Z-score",
+    stable: "Объём в истории не менялся",
     buyOrders: "Заявки на покупку",
     sellOrders: "Заявки на продажу",
     buySide: "На покупку",
@@ -17,7 +20,7 @@ export const mapCopy = {
     colorsLabel: "Диапазоны и цвета",
     opacityHint: "Непрозрачность цветных зон Z-score. При 0% зоны скрыты.",
     imbalance: "Дисбаланс",
-    periods: "Для Z-score и глубины стакана выберите 5m, 15m или 1h.",
+    periods: "Для Z-score и глубины стакана выберите интервал от 1m до 1w.",
     unsupported: "Зоны Z-score и глубина стакана доступны для BTCUSDT и ETHUSDT на Binance.",
     left: "Профиль дельты слева",
     candle: "Изменение с открытия текущей свечи",
@@ -29,6 +32,9 @@ export const mapCopy = {
   },
   en: {
     ...copy.en,
+    missingBar: "Not enough data for the last closed candle",
+    shallow: "Insufficient depth for Z-score",
+    stable: "No volume variation in history",
     buyOrders: "Buy orders",
     sellOrders: "Sell orders",
     buySide: "Buy",
@@ -40,7 +46,7 @@ export const mapCopy = {
     colorsLabel: "Bands and colors",
     opacityHint: "Opacity of the colored Z-score zones. At 0% the zones are hidden.",
     imbalance: "Imbalance",
-    periods: "Choose 5m, 15m or 1h to see Z-score and order book depth.",
+    periods: "Choose an interval from 1m to 1w to see Z-score and order book depth.",
     unsupported: "Z-score zones and depth are available for BTCUSDT and ETHUSDT on Binance.",
     left: "Delta profile on the left",
     candle: "Change from the open of the current candle",

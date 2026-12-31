@@ -102,6 +102,11 @@ async function main() {
   }
   const pool = new pg.Pool({ connectionString: url, max: 2 });
 
+  const { rows } = await pool.query(`SELECT to_regclass('"ObDayLevels"') IS NOT NULL AS packed`);
+  if (rows[0].packed) {
+    LEVELS[0].srcPrices = "ObMinuteLevels";
+    LEVELS[1].srcPrices = "ObHourLevels";
+  }
   for (const lvl of LEVELS) {
     console.log(`\n${lvl.label}`);
     const before = await damage(pool, lvl);

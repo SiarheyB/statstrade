@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { columnBounds, histogram, mapPrefs, mapZones, marketSupport, zoneColors, wallAt } from "../mapModel";
+import { depthHealth, columnBounds, histogram, mapPrefs, mapZones, marketSupport, zoneColors, wallAt } from "../mapModel";
 import { makeStudy, paintProfile, paintStudy, paintZones, profileWidth } from "../renderMap";
 import { zoneSummary } from "../mapCopy";
 import { computePlotLayout, setChartTheme, CHART_COLORS, PADL } from "@/lib/candlestickChart";
@@ -22,10 +22,23 @@ const panel: Panel = {
 };
 describe("combined map", () => {
   it("only requests depth for explicitly supported venues, symbols and timeframes", () => {
-    expect(marketSupport("ETHUSDT", "binance-spot", "1d")).toEqual({ market: true, interval: null });
+    expect(marketSupport("ETHUSDT", "binance-spot", "1d")).toEqual({ market: true, interval: "1d" });
     expect(marketSupport("SOLUSDT", "binance-futures", "5m").market).toBe(false);
     expect(marketSupport("BTCUSDT", "other", "1h").market).toBe(false);
     expect(marketSupport("BTCUSDT", "binance-futures", "15m").interval).toBe("15m");
+  });
+  it("diagnoses the last closed bar even if old zones still exist", () => {
+    const bar = panel.bars[0];
+    const closed = { ...bar, t:600000, history:8, z:null, mask:0 };
+    const current = { ...closed, t:900000, history:9 };
+    const health = () => depthHealth([bar,closed,current], "5m", 960000);
+    expect(health()).toEqual({kind:"partial"});
+    closed.mask=1;
+    expect(health()).toEqual({kind:"warm", n:8});
+    const narrow = { ...closed, mask:0, inner:{0:[1.2,32] as [number,number]} };
+    expect(depthHealth([bar,narrow,current], "5m", 960000)).toBeNull();
+    expect(depthHealth([bar,{...closed, levels:null},current], "5m", 960000)).toEqual({kind:"missing"});
+    expect(depthHealth([{ ...bar,z:[0.02] }],"5m",540000)).toBeNull();
   });
   it("uses candle time, exact price limits and theme colors, retaining individual overrides", () => {
     const d = mapPrefs({ depth: { colors: ["#112233", null, "broken"] } }).depth;

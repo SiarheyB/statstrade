@@ -4,7 +4,7 @@ import { ChartRuler } from "@/components/ChartRuler";
 import { Eye, EyeOff, SlidersHorizontal, Maximize2, Minimize2 } from "lucide-react";
 import { useChartGestures, type Navigation } from "./useChartGestures";
 import { scaleTime, type sliceWindow } from "./viewport";
-import { MIN_SAMPLES, BANDS, type Panel, type DepthFrame } from "@/lib/depth";
+import { MIN_SAMPLES, BANDS, INNER_BANDS, type Panel, type DepthFrame } from "@/lib/depth";
 import { fmtDateTime } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
 import { copy } from "./copy";
@@ -301,7 +301,7 @@ export function DepthChart({
               )}
               {selected.slice(0, 3).map((z) => (
                 <div key={z.band} style={{ color: z.color }}>
-                  {z.band < 7 ? l.bid : l.ask} · {BANDS[z.band % 7]}% · Z {z.z.toFixed(2)}
+                  {z.band < 7 ? l.bid : l.ask} · {(b.inner?.[z.band] ? INNER_BANDS : BANDS)[z.band % 7]}% · Z {z.z.toFixed(2)}
                 </div>
               ))}
               <div className={s.matrix}>

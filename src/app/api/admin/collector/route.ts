@@ -127,8 +127,11 @@ async function getTotals(
       feeds.map((f) =>
         prisma
           .$queryRaw<{ total: number; oldest: Date | null }[]>`
-            SELECT count(*)::int AS total, min(bucket) AS oldest
-            FROM "ObSnapshotRollup" WHERE symbol = ${f.symbol} AND exchange = ${f.exchange}
+            SELECT sum(n)::int AS total, min(bucket) AS oldest FROM (
+              SELECT count(*) n, min(bucket) bucket FROM "ObSnapshotRollup" WHERE symbol=${f.symbol} AND exchange=${f.exchange}
+              UNION ALL SELECT sum(cardinality(ticks)),min(bucket) FROM "ObRollupBucket"
+                WHERE symbol=${f.symbol} AND exchange=${f.exchange} AND "tickSize" IS NOT NULL
+            ) totals
           `
           .then((r) => ({ key: `${f.symbol}|${f.exchange}`, total: r[0]?.total ?? 0, oldest: r[0]?.oldest ?? null })),
       ),
@@ -172,12 +175,17 @@ async function getHeavyStats(): Promise<HeavyStats> {
           SELECT
             (SELECT count(*)::int FROM "ObSnapshot"
               WHERE symbol = ${f.symbol} AND exchange = ${f.exchange}
-                AND t > now() - interval '1 minute') AS last_min,
+                AND t > now() - interval '1 minute') +
+            (SELECT coalesce(sum(levels),0)::int FROM "ObBookChunk"
+              WHERE symbol=${f.symbol} AND exchange=${f.exchange} AND t>now()-interval '2 minutes' AND "lastT">now()-interval '1 minute') AS last_min,
             (SELECT count(*)::int FROM "ObSnapshot"
               WHERE symbol = ${f.symbol} AND exchange = ${f.exchange}
-                AND t > now() - interval '1 hour') AS last_hour,
-            (SELECT max(t) FROM "ObSnapshot"
-              WHERE symbol = ${f.symbol} AND exchange = ${f.exchange}) AS last_t
+                AND t > now() - interval '1 hour') +
+            (SELECT coalesce(sum(levels),0)::int FROM "ObBookChunk"
+              WHERE symbol=${f.symbol} AND exchange=${f.exchange} AND t>now()-interval '1 hour') AS last_hour,
+            greatest((SELECT max(t) FROM "ObSnapshot"
+              WHERE symbol = ${f.symbol} AND exchange = ${f.exchange}),
+              (SELECT t FROM "ObLatestBook" WHERE symbol=${f.symbol} AND exchange=${f.exchange})) AS last_t
         `
           .then((r) => ({ f, row: r[0] })),
       ),
@@ -206,6 +214,11 @@ async function getHeavyStats(): Promise<HeavyStats> {
             FROM "ObSnapshot"
             WHERE symbol = ${f.symbol} AND exchange = ${f.exchange}
               AND t > now() - interval '60 minutes'
+            GROUP BY minute
+            UNION ALL
+            SELECT date_trunc('minute', t) AS minute, sum(levels)::int AS c
+            FROM "ObBookChunk"
+            WHERE symbol=${f.symbol} AND exchange=${f.exchange} AND t>now()-interval '60 minutes'
             GROUP BY minute
           `
           .then((rows) => ({ exchange: f.exchange, rows })),
@@ -332,7 +345,7 @@ export async function GET(req: Request) {
         : null;
     if (target) {
       // Последний снимок — из ObLatestBook: одна строка на (symbol, exchange),
-      // коллектор перезаписывает её на каждом тике. Раньше здесь было два
+      // коллектор регулярно обновляет её. Раньше здесь было два
       // прохода по сырому ObSnapshot (коррелированный max(t) внутри выборки
       // плюс отдельный max(t) рядом), и оба шли МИМО кэша тяжёлой части —
       // то есть на каждый опрос админки, а не раз в 10 секунд.

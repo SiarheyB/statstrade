@@ -72,7 +72,7 @@ import { formatThreshold, mapCopy } from "./mapCopy";
 import ChartHeader, { type ChartReadout } from "@/components/ChartHeader";
 import ZoneSummary from "./ZoneSummary";
 import DepthCoverage from "./depth/DepthCoverage";
-import { availableIndicators, columnBounds, mapPrefs, marketSupport, mapZones, needsDepth, wallAt, type MapZone, type MapPrefs } from "./mapModel";
+import { availableIndicators, columnBounds, depthHealth, mapPrefs, marketSupport, mapZones, needsDepth, wallAt, type MapZone, type MapPrefs } from "./mapModel";
 import type { OrderflowIndicators } from "@/lib/orderflowAccess";
 import { makeStudy, paintProfile, paintStudy, paintZones, prepareMapCanvas, profileWidth } from "./renderMap";
 import { MapControls, MapTabs, StudyValues } from "./MapControls";
@@ -81,7 +81,7 @@ import styles from "./map.module.css";
 const EMPTY_DRAWINGS: DrawingRow[] = [];
 const panels = ["volumeProfile", "imbalanceTitle", "divergenceTitle", "absorptionTitle", "bigTrades"] as const;
 type Detail = typeof panels[number];
-const periodByRange: Record<string, string> = { "5m":"1h", "15m":"1h", "1h":"1h", "4h":"4h", "12h":"12h", "1d":"24h", "1w":"7d" };
+const periodByRange: Record<string, string> = { "1m":"1h", "5m":"1h", "15m":"1h", "1h":"1h", "4h":"4h", "12h":"12h", "1d":"24h", "1w":"7d" };
 
 type Candle = { t: number; o: number; h: number; l: number; c: number };
 type FootprintLevel = { price: number; buy: number; sell: number };
@@ -107,10 +107,10 @@ type HistorySegment = { from: number; to: number; heatmap: ObHeatmap | null; foo
 
 const EMPTY_DIVERGENCES: DivergenceSignal[] = [];
 const EMPTY_ABSORPTIONS: AbsorptionSignal[] = [];
-const RANGES = ["5m", "15m", "1h", "4h", "12h", "1d", "1w"] as const;
+const RANGES = ["1m", "5m", "15m", "1h", "4h", "12h", "1d", "1w"] as const;
 /** Ключ настроек панели графика в localStorage (см. lib/chartPrefs.ts). */
 const PREFS_KEY = "orderflow.settings";
-const VISIBLE_CANDLES: Record<string, number> = { "5m": 130, "15m": 120, "1h": 110, "4h": 100, "12h": 95, "1d": 90, "1w": 60 };
+const VISIBLE_CANDLES: Record<string, number> = { "1m": 120, "5m": 130, "15m": 120, "1h": 110, "4h": 100, "12h": 95, "1d": 90, "1w": 60 };
 const DEFAULT_VISIBLE = 100;
 // Верхняя граница памяти для догруженной истории (historyRef) и правило
 // обрезки — в lib/chartHistory.ts. Прежняя обрезка оставляла самые НОВЫЕ
@@ -281,12 +281,13 @@ export default function OrderflowPage() {
     if (feed.error) return t(feed.error);
     if (!panel) return t("common.loading");
     if (!panel.bars.some(b => b.levels)) return l.missing;
-    if (prefs.depth.visible && !panel.bars.some(b => b.z?.some(z => z !== null))) {
-      const n = Math.max(0, ...panel.bars.map(b => b.history));
-      return n < MIN_SAMPLES ? l.warm + " " + n + "/" + MIN_SAMPLES : l.partial;
-    }
-    return null;
-  }, [depthEnabled, feed.error, t, panel, l, prefs.depth.visible]);
+    if (!prefs.depth.visible || !interval || !feed.data) return null;
+    const status = depthHealth(panel.bars, interval, feed.data.minute);
+    if (!status) return null;
+    if (status.kind === "warm") return l.warm + " " + status.n + "/" + MIN_SAMPLES;
+    if (status.kind === "missing") return l.missingBar;
+    return status.kind === "partial" ? l.shallow : l.stable;
+  }, [depthEnabled, feed.error, feed.data, interval, t, panel, l, prefs.depth.visible]);
 
   const details = panels.filter(key => {
     if (key === "volumeProfile") return access?.volumeProfile;
@@ -1287,12 +1288,12 @@ export default function OrderflowPage() {
     const viewingUnpaginatedHistory = t0 < data.from;
     const empty = needsDepth(indicator)
       ? feed.error ? t(feed.error) : !panel ? t("common.loading") : indicator === "tradeDelta" ? l.noTradeDelta : l.missing
-      : t(viewingUnpaginatedHistory ? "of.noDeltaHistory" : "of.noDelta");
+      : overlaysLoading ? t("common.loading") : t(viewingUnpaginatedHistory ? "of.noDeltaHistory" : "of.noDelta");
     ctx.save();
     const focus = paintStudy(ctx, study, theme, W, H, t0, t1, crosshairX.current, empty);
     studyValues.current?.(focus ?? -1, study.kind === "heat" ? studyHover.current?.band ?? 0 : 0);
     ctx.restore();
-  }, [data, study, theme, indicator, feed.error, panel, t, l, viewRef]);
+  }, [data, study, theme, indicator, overlaysLoading, feed.error, panel, t, l, viewRef]);
 
   const redrawAll = useCallback((click = false) => {
     draw(click);
@@ -1348,7 +1349,9 @@ export default function OrderflowPage() {
 
   const hm = data?.heatmap ?? null;
   const SELECT = "input-base text-sm py-1.5 cursor-pointer";
-  const threshold = metaMinCoins[`${symbol.toUpperCase()}|${exchange.endsWith("-futures") ? "futures" : "spot"}`] ?? bigLimitFor(symbol);
+  const threshold = metaMinCoins[`${symbol.toUpperCase()}|${exchange}`]
+    ?? metaMinCoins[`${symbol.toUpperCase()}|${exchange.endsWith("-futures") ? "futures" : "spot"}`]
+    ?? (market ? 0 : bigLimitFor(symbol));
   const base = baseAsset(symbol);
   const last = data?.candles?.at(-1);
   const filters = fsActive ? fullSettings : prefs.filters;

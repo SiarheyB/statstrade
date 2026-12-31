@@ -37,10 +37,9 @@ export type OfCandle = { t: number; o: number; h: number; l: number; c: number }
 
 // Сколько свечей таймфрейма ТЯНЕМ в окно. Держим глубокую историю (как в
 // ClusterBtc): фронт по умолчанию показывает недавние ~100 свечей, а влево
-// прокручивается вся история. Коллектор теперь хранит историю полностью (чистка
-// вручную из админки) и пишет только крупные стены, поэтому широкое окно дёшево.
-// Ограничено лимитом Binance klines (1500 баров за запрос).
+// прокручивается история. Для широких окон используем часовой и дневной архивы.
 export const CANDLES_IN_WINDOW: Record<string, number> = {
+  "1m": 240,
   "5m": 400,
   "15m": 400,
   "1h": 800,
@@ -53,6 +52,7 @@ export const DEFAULT_CANDLES = 300;
 
 // Длительность одной свечи таймфрейма. Ширина окна = TF_MS × CANDLES_IN_WINDOW.
 export const TF_MS: Record<string, number> = {
+  "1m": 60_000,
   "5m": 5 * 60_000,
   "15m": 15 * 60_000,
   "1h": 60 * 60_000,
@@ -83,6 +83,7 @@ export function orderflowWindow(
 // Интервал свечей = выбранный таймфрейм (Binance klines interval).
 const CANDLE_INTERVAL: Record<string, string> = {
   "30m": "30m",
+  "1m": "1m",
   "5m": "5m",
   "15m": "15m",
   "1h": "1h",
@@ -219,7 +220,7 @@ export async function fetchOrderflowCandles(
   // -----– Direct Binance fallback – mirrors the original implementation ----------
   if (urlBase) {
     const url = `${urlBase}?symbol=${symbol}&interval=${interval}`
-      + `&startTime=${fromMs}&endTime=${toMs}&limit=1500`;
+      + `&startTime=${fromMs}&endTime=${toMs}&limit=${exchange === "binance-spot" ? 1000 : 1500}`;
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(HISTORY_FETCH_TIMEOUT_MS) });
       if (res.ok) {
@@ -280,6 +281,7 @@ export async function fetchOrderflowCandles(
 // Длительность свечи по таймфрейму — нужна, чтобы посчитать окно добора с
 // биржи. Держим рядом с CANDLE_INTERVAL, чтобы наборы не разъезжались.
 const RANGE_MS: Record<string, number> = {
+  "1m": 60_000,
   "5m": 5 * 60_000,
   "15m": 15 * 60_000,
   "1h": 60 * 60_000,
@@ -349,7 +351,7 @@ export async function fetchOrderflowCandlesBefore(
     const startTime = beforeMs - limit * tfMs;
     try {
       const url = `${urlBase}?symbol=${symbol}&interval=${interval}`
-        + `&startTime=${startTime}&endTime=${endTime}&limit=${Math.min(1500, limit)}`;
+        + `&startTime=${startTime}&endTime=${endTime}&limit=${Math.min(exchange === "binance-spot" ? 1000 : 1500, limit)}`;
       const res = await fetch(url, { signal: AbortSignal.timeout(HISTORY_FETCH_TIMEOUT_MS) });
       if (res.ok) {
         const raw = (await res.json()) as (string | number)[][];
@@ -404,9 +406,8 @@ export type DeltaSeries = {
 // сетке с heatmap (cols).
 //
 // Быстрый путь — минутный rollup (ObTradeRollup): одна строка на
-// symbol×exchange×минуту вместо сырых тиков. Ширина колонки здесь всегда
-// заметно больше минуты (самое узкое окно — 400 пятиминуток ≈ 8 мин на
-// колонку), так что минутная гранулярность ничего не огрубляет. Если rollup
+// symbol×exchange×минуту вместо сырых тиков. В самом узком окне
+// одна колонка соответствует одной минуте. Если rollup
 // ещё пуст (свежий деплой до бэкафилла) — падаем на сырой ObTrade.
 export async function computeDelta(
   symbol: string,
@@ -417,7 +418,7 @@ export async function computeDelta(
 ): Promise<DeltaSeries | null> {
   const xspan = toMs - fromMs || 1;
   const exFilter = exchange === "all" ? Prisma.empty : Prisma.sql`AND "exchange" = ${exchange}`;
-  const colExprR = Prisma.sql`floor((extract(epoch from "bucket") * 1000 - ${fromMs}) / ${xspan} * ${cols})`;
+  const colExprR = Prisma.sql`floor((extract(epoch from "bucket") * 1000 - ${fromMs}) * ${cols} / ${xspan})`;
 
   // Уровень каскада — по ширине колонки, тем же правилом, что у карты
   // (см. rollupLevelFor). Раньше дельта и CVD ЛЮБОГО таймфрейма читали только
@@ -443,7 +444,7 @@ export async function computeDelta(
     if (rows.length > 0) break;
   }
   if (rows.length === 0) {
-    const colExpr = Prisma.sql`floor((extract(epoch from "t") * 1000 - ${fromMs}) / ${xspan} * ${cols})`;
+    const colExpr = Prisma.sql`floor((extract(epoch from "t") * 1000 - ${fromMs}) * ${cols} / ${xspan})`;
     rows = await prisma.$queryRaw<Bucket[]>`
       SELECT ${colExpr}::int AS col,
              SUM("trades")::float8 AS trades,
@@ -483,6 +484,7 @@ export type Footprint = { interval: number; maxVol: number; candles: FootprintCa
 
 // Длительность свечи (мс) = выбранный таймфрейм — совпадает с CANDLE_INTERVAL.
 const CANDLE_MS: Record<string, number> = {
+  "1m": 60_000,
   "5m": 5 * 60_000,
   "15m": 15 * 60_000,
   "1h": 60 * 60_000,
@@ -509,6 +511,7 @@ export async function computeFootprint(
 ): Promise<Footprint | null> {
   const interval = CANDLE_MS[range] ?? 60_000;
   const exFilter = exchange === "all" ? Prisma.empty : Prisma.sql`AND "exchange" = ${exchange}`;
+  const origin = range === "1w" ? 4 * 86_400_000 : 0;
   // Уровень каскада футпринта — по длительности свечи: бакет не должен быть
   // крупнее её, иначе кластеры одной свечи размажутся по соседним. От часа и
   // выше свеча собирается из целых часовых бакетов (на дневной ТФ — ровно 24
@@ -519,10 +522,10 @@ export async function computeFootprint(
   // ObFootprintRollup колонка "bucket" есть — группировка молча шла по сырому
   // 5-минутному бакету, уровни не схлопывались в свечу таймфрейма, и maxVol
   // (яркость кластеров) считался по 5-минуткам вместо свечи.
-  let rows = await prisma.$queryRaw<
+  let rows = interval < 300000 ? [] : await prisma.$queryRaw<
     { candle: bigint; price: number; buy: number; sell: number }[]
   >`
-    SELECT (floor(extract(epoch from "bucket") * 1000 / ${interval}) * ${interval})::int8 AS candle,
+    SELECT (floor((extract(epoch from "bucket") * 1000 - ${origin}) / ${interval}) * ${interval} + ${origin})::int8 AS candle,
            "price" AS price,
            SUM("buyVol")::float8 AS buy,
            SUM("sellVol")::float8 AS sell
@@ -537,7 +540,7 @@ export async function computeFootprint(
     rows = await prisma.$queryRaw<
       { candle: bigint; price: number; buy: number; sell: number }[]
     >`
-      SELECT (floor(extract(epoch from "bucket") * 1000 / ${interval}) * ${interval})::int8 AS candle,
+      SELECT (floor((extract(epoch from "bucket") * 1000 - ${origin}) / ${interval}) * ${interval} + ${origin})::int8 AS candle,
              "price" AS price,
              SUM("buyVol")::float8 AS buy,
              SUM("sellVol")::float8 AS sell
@@ -553,7 +556,7 @@ export async function computeFootprint(
     rows = await prisma.$queryRaw<
       { candle: bigint; price: number; buy: number; sell: number }[]
     >`
-      SELECT (floor(extract(epoch from "t") * 1000 / ${interval}) * ${interval})::int8 AS candle,
+      SELECT (floor((extract(epoch from "t") * 1000 - ${origin}) / ${interval}) * ${interval} + ${origin})::int8 AS candle,
              "price" AS price,
              SUM("buyVol")::float8 AS buy,
              SUM("sellVol")::float8 AS sell
@@ -604,7 +607,7 @@ export async function computeBA(
   const from = new Date(fromMs);
   const to = new Date(toMs);
   const exR = exchange === "all" ? Prisma.empty : Prisma.sql`AND r."exchange" = ${exchange}`;
-  const colExpr = Prisma.sql`floor((extract(epoch from r."bucket") * 1000 - ${fromMs}) / ${xspan} * ${cols})`;
+  const colExpr = Prisma.sql`floor((extract(epoch from r."bucket") * 1000 - ${fromMs}) * ${cols} / ${xspan})`;
   const nearLo = Prisma.sql`(b."midSum" / b."snaps") * 0.99`;
   const nearHi = Prisma.sql`(b."midSum" / b."snaps") * 1.01`;
 
@@ -616,7 +619,7 @@ export async function computeBA(
            SUM(r."askSum")::float8 AS full_ask,
            COALESCE(SUM(r."bidSum") FILTER (WHERE b."snaps" > 0 AND r."price" BETWEEN ${nearLo} AND ${nearHi}), 0)::float8 AS near_bid,
            COALESCE(SUM(r."askSum") FILTER (WHERE b."snaps" > 0 AND r."price" BETWEEN ${nearLo} AND ${nearHi}), 0)::float8 AS near_ask
-    FROM "ObSnapshotRollup" r
+    FROM "ObMinuteLevels" r
     JOIN "ObRollupBucket" b
       ON b."symbol" = r."symbol" AND b."exchange" = r."exchange" AND b."bucket" = r."bucket"
     WHERE r."symbol" = ${symbol} AND r."bucket" >= ${from} AND r."bucket" <= ${to} ${exR}
@@ -660,7 +663,7 @@ async function computeBARaw(
   const from = new Date(fromMs);
   const to = new Date(toMs);
   const exFilter = exchange === "all" ? Prisma.empty : Prisma.sql`AND "exchange" = ${exchange}`;
-  const colExpr = Prisma.sql`floor((extract(epoch from m.t) * 1000 - ${fromMs}) / ${xspan} * ${cols})`;
+  const colExpr = Prisma.sql`floor((extract(epoch from m.t) * 1000 - ${fromMs}) * ${cols} / ${xspan})`;
 
   const rows = await prisma.$queryRaw<
     { col: number; full_bid: number; full_ask: number; near_bid: number; near_ask: number }[]
@@ -773,9 +776,9 @@ const TRADE_ROLLUP_TABLES: Record<RollupLevel, string> = {
 };
 
 const ROLLUP_TABLES: Record<RollupLevel, { prices: string; snaps: string }> = {
-  minute: { prices: "ObSnapshotRollup", snaps: "ObRollupBucket" },
-  hour: { prices: "ObSnapshotRollupH", snaps: "ObRollupBucketH" },
-  day: { prices: "ObSnapshotRollupD", snaps: "ObRollupBucketD" },
+  minute: { prices: "ObMinuteLevels", snaps: "ObRollupBucket" },
+  hour: { prices: "ObHourLevels", snaps: "ObRollupBucketH" },
+  day: { prices: "ObDayLevels", snaps: "ObRollupBucketD" },
 };
 
 // Порядок попыток, если выбранный уровень пуст. Пустым он бывает по двум
@@ -868,15 +871,17 @@ async function pickCoveringLevel(
   fromMs: number,
   toMs: number,
   candidates: RollupLevel[],
+  db: Prisma.TransactionClient,
 ): Promise<RollupLevel | null> {
-  let best: { level: RollupLevel; overlap: number } | null = null;
+  let best: { level: RollupLevel; overlap: number; lo: number; hi: number } | null = null;
 
   for (const lvl of candidates) {
     const exFilter = exchange === "all" ? Prisma.empty : Prisma.sql`AND "exchange" = ${exchange}`;
-    const rows = await prisma.$queryRaw<{ lo: Date | null; hi: Date | null }[]>`
+    const rows = await db.$queryRaw<{ lo: Date | null; hi: Date | null }[]>`
       SELECT MIN("bucket") AS lo, MAX("bucket") AS hi
       FROM ${Prisma.raw(`"${ROLLUP_TABLES[lvl].snaps}"`)}
       WHERE "symbol" = ${symbol} ${exFilter}
+        AND "bucket" BETWEEN ${new Date(fromMs)} AND ${new Date(toMs)}
     `;
     const lo = rows[0]?.lo?.getTime();
     const hi = rows[0]?.hi?.getTime();
@@ -884,12 +889,17 @@ async function pickCoveringLevel(
 
     // Текущий бакет ещё набирается — считаем его частью покрытия.
     const slack = LEVEL_MS[lvl];
+    // A freshly started feed may have just a few minutes. Rounding them
+    // down to the hour/day adds no history. Prefer the actual observations
+    // when the coarser series fits inside the same rounded boundaries.
+    if (best && slack > LEVEL_MS[best.level] &&
+        lo >= Math.floor(best.lo / slack) * slack && hi <= best.hi) continue;
     const overlap = Math.min(toMs, hi + slack) - Math.max(fromMs, lo);
     if (overlap <= 0) continue;
 
     const coverage = overlap / (toMs - fromMs);
     if (coverage >= COVERAGE_ENOUGH) return lvl;
-    if (!best || overlap > best.overlap) best = { level: lvl, overlap };
+    if (!best || overlap > best.overlap) best = { level: lvl, overlap, lo, hi };
   }
 
   return best?.level ?? null;
@@ -903,6 +913,7 @@ export async function computeOrderflow(
   // level — форсировать уровень каскада вместо автоматического выбора. Нужен
   // тестам (сравнить, что уровни дают одну и ту же картинку) и отладке.
   opts: { bins?: number; cols?: number; level?: RollupLevel } = {},
+  db: Prisma.TransactionClient = prisma,
 ): Promise<ObHeatmap | null> {
   // Агрегация прямо в Postgres: вместо переноса миллионов сырых строк снапшотов
   // в Node, БД сама сворачивает их в сетку (колонка времени × ценовой уровень).
@@ -913,7 +924,11 @@ export async function computeOrderflow(
   const from = new Date(fromMs);
   const to = new Date(toMs);
   const exFilter = exchange === "all" ? Prisma.empty : Prisma.sql`AND "exchange" = ${exchange}`;
-  const colExpr = Prisma.sql`floor((extract(epoch from "t") * 1000 - ${fromMs}) / ${xspan} * ${cols})`;
+  // Multiply before dividing. Rounding (239/240)*240 down can otherwise
+  // move the final full minute into the previous column.
+  // An exact right boundary belongs to the final display column.
+  // Merge it before GROUP BY so the entire column has one denominator.
+  const colExpr = Prisma.sql`least(${cols-1}::int, floor((extract(epoch from "t") * 1000 - ${fromMs}) * ${cols} / ${xspan}))`;
 
   // Быстрый путь — из каскада rollup. Уровень выбирается по ширине колонки:
   // на окне в год колонка шириной 36 часов, и минутные бакеты в ней — это
@@ -924,13 +939,13 @@ export async function computeOrderflow(
   // проверяем фактическое покрытие, а не «пусто/не пусто»: раньше уровень с
   // одним старым куском данных считался годным, и свежая половина окна —
   // ровно та, ради которой на карту и смотрят, — оставалась пустой.
-  const colExprR = Prisma.sql`floor((extract(epoch from "bucket") * 1000 - ${fromMs}) / ${xspan} * ${cols})`;
+  const colExprR = Prisma.sql`least(${cols-1}::int, floor((extract(epoch from "bucket") * 1000 - ${fromMs}) * ${cols} / ${xspan}))`;
   const level = opts.level ?? rollupLevelFor(fromMs, toMs, cols);
   const candidates = opts.level ? [opts.level] : LEVEL_FALLBACK[level];
-  const usedLevel = await pickCoveringLevel(symbol, exchange, fromMs, toMs, candidates);
+  const usedLevel = await pickCoveringLevel(symbol, exchange, fromMs, toMs, candidates, db);
   let cells: { col: number; price: number; vol: number }[] = [];
   if (usedLevel) {
-    cells = await prisma.$queryRaw<{ col: number; price: number; vol: number }[]>`
+    cells = await db.$queryRaw<{ col: number; price: number; vol: number }[]>`
       SELECT ${colExprR}::int AS col, "price" AS price, SUM("volSum")::float8 AS vol
       FROM ${Prisma.raw(`"${ROLLUP_TABLES[usedLevel].prices}"`)}
       WHERE "symbol" = ${symbol} AND "bucket" >= ${from} AND "bucket" <= ${to} ${exFilter}
@@ -939,7 +954,7 @@ export async function computeOrderflow(
   }
   let colStats: { col: number; n: number; ex: number; mid?: number }[];
   if (usedLevel) {
-    colStats = await prisma.$queryRaw<typeof colStats>`
+    colStats = await db.$queryRaw<typeof colStats>`
       SELECT ${colExprR}::int AS col, SUM("snaps")::int AS n, COUNT(DISTINCT "exchange")::int AS ex,
              SUM("midSum") / NULLIF(SUM("snaps"), 0) AS mid
       FROM ${Prisma.raw(`"${ROLLUP_TABLES[usedLevel].snaps}"`)}
@@ -948,14 +963,14 @@ export async function computeOrderflow(
     `;
   } else {
     // Legacy fallback: сырые снапшоты.
-    cells = await prisma.$queryRaw<{ col: number; price: number; vol: number }[]>`
+    cells = await db.$queryRaw<{ col: number; price: number; vol: number }[]>`
       SELECT ${colExpr}::int AS col, "price" AS price, SUM("bidVol" + "askVol")::float8 AS vol
       FROM "ObSnapshot"
       WHERE "symbol" = ${symbol} AND "t" >= ${from} AND "t" <= ${to} ${exFilter}
       GROUP BY col, "price"
     `;
     if (cells.length === 0) return null;
-    colStats = await prisma.$queryRaw<{ col: number; n: number; ex: number }[]>`
+    colStats = await db.$queryRaw<{ col: number; n: number; ex: number }[]>`
       SELECT ${colExpr}::int AS col,
              COUNT(DISTINCT ("exchange" || '|' || extract(epoch from "t")))::int AS n,
              COUNT(DISTINCT "exchange")::int AS ex
@@ -971,6 +986,7 @@ export async function computeOrderflow(
     if (s.mid && s.mid > 0 && s.col >= 0 && s.col < cols) midpoints[s.col] = +s.mid.toPrecision(8);
   }
 
+  if (!cells.length) return null;
   let pMin = Infinity;
   let pMax = -Infinity;
   for (const c of cells) {
@@ -998,7 +1014,7 @@ export async function computeOrderflow(
   // Профиль текущего стакана.
   //
   // Быстрый путь — таблица ObLatestBook (одна строка на symbol×exchange,
-  // коллектор перезаписывает её на каждом тике): чтение по первичному ключу
+  // коллектор периодически обновляет её): чтение по первичному ключу
   // вместо поиска MAX(t) коррелированным подзапросом по сырому ObSnapshot,
   // который сканировал окно дважды на КАЖДЫЙ опрос orderflow.
   //
@@ -1010,14 +1026,14 @@ export async function computeOrderflow(
   let lastRows: { t: Date; exchange: string; price: number; bidVol: number; askVol: number }[] = [];
 
   if (isLive) {
-    const books = await prisma.obLatestBook.findMany({
+    const books = await db.obLatestBook.findMany({
       where: { symbol, ...(exchange === "all" ? {} : { exchange }) },
       select: { t: true, exchange: true, levels: true },
     });
     for (const b of books) {
       // Прежняя выборка требовала, чтобы снапшот попадал в окно. Сохраняем это:
       // если коллектор стоит, строка протухла и профиль показывать по ней нельзя.
-      if (b.t.getTime() < fromMs || b.t.getTime() > toMs) continue;
+      if (b.t.getTime() < fromMs || b.t.getTime() > Math.min(Date.now(), toMs + 60_000)) continue;
       for (const lvl of b.levels as unknown as BookLevel[]) {
         lastRows.push({ t: b.t, exchange: b.exchange, price: lvl.price, bidVol: lvl.bidVol, askVol: lvl.askVol });
       }
@@ -1025,7 +1041,7 @@ export async function computeOrderflow(
   }
 
   if (lastRows.length === 0) {
-    lastRows = await prisma.$queryRaw<
+    lastRows = await db.$queryRaw<
       { t: Date; exchange: string; price: number; bidVol: number; askVol: number }[]
     >`
       SELECT "t", "exchange", "price", "bidVol", "askVol"

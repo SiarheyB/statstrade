@@ -1,4 +1,4 @@
-import { BANDS, imbalance, notional, type DepthBar, type Panel } from "@/lib/depth";
+import { BANDS, INNER_BANDS, imbalance, notional, type DepthBar, type Panel } from "@/lib/depth";
 import { ianaFor, type TimezoneId } from "@/lib/timezone";
 import type { PriceRange } from "./viewport";
 
@@ -30,12 +30,13 @@ export function zones(bar: DepthBar, settings: Settings) {
   const result: { inner: number; outer: number; color: string; z: number; band: number }[] = [];
   if (!settings.visible || !bar.price || !bar.z) return result;
   const close = bar.price[3];
-  for (const [k, z] of bar.z.entries()) {
+  for (const [k, full] of bar.z.entries()) {
+    const z = full ?? bar.inner?.[k]?.[0] ?? null;
     const band = k % 7;
     if (z === null || Math.abs(z) < settings.threshold || !settings.bands[band]) continue;
     const sign = k < 7 ? -1 : 1;
     const inner = close * (1 + (sign * (BANDS[band - 1] ?? 0)) / 100);
-    const outer = close * (1 + (sign * BANDS[band]) / 100);
+    const outer = close * (1 + (sign * (full === null ? INNER_BANDS[band] : BANDS[band])) / 100);
     const color = settings.colors[(k < 7 ? 0 : 2) + (z < 0 ? 1 : 0)];
     result.push({ inner, outer, z, color, band: k });
   }

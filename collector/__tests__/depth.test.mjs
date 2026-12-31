@@ -45,7 +45,7 @@ describe("unfiltered depth minutes", () => {
     expect(sql).toContain("ON CONFLICT");
     expect(args).toHaveLength(56);
     expect(args.slice(0, 3)).toEqual(["BTCUSDT", "binance-spot", new Date(minute)]);
-    expect(args[3].map((x) => +x.toFixed(2))).toEqual([
+    expect(args[3].slice(0,14).map((x) => +x.toFixed(2))).toEqual([
       199.8, 399, 0, 0, 0, 0, 0, 0, 0, 301.5, -1, -1, 1050, -1,
     ]);
     expect(args.slice(4, 10)).toEqual([1023, 11, 100, 100, 100, 100]);
@@ -75,6 +75,7 @@ describe("unfiltered depth minutes", () => {
     const [sql, args] = pool.query.mock.calls[0];
     expect(sql).toContain('"bidDepthBps"');
     expect(args.slice(12)).toEqual([26, 9]);
+    expect(args[3].slice(14)).toEqual([0,0,-1,-1,-1,-1,-1,0,-1,-1,-1,-1,-1,-1]);
     expect(args[4]).toBe(3);
   });
   it("ignores stale, crossed, unsynced, sparse and resynchronising books", async () => {

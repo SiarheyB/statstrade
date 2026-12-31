@@ -228,3 +228,55 @@ it("times out without a reconnect and cancels outstanding work on close", async 
   expect(request.mock.calls[2][1].signal.aborted).toBe(true);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each(["spot","futures"])("restores a checkpoint only if the next %s event proves continuity", async (market) => {
+  const {book,diff,request,handlers} = await setup(market);
+  diff([["999.9","7"]]);
+  const checkpoint = book.checkpoint();
+  const restored = createOrderBook({symbol:"BTCUSDT",market});
+  const callbacks = {};
+  vi.stubGlobal("WebSocket",class {
+    addEventListener(k,f){callbacks[k]=f}
+    close(){}
+  });
+  restored.connect(checkpoint);
+  callbacks.open();
+  expect(restored.synced).toBe(false);
+  callbacks.message({data:JSON.stringify({e:"depthUpdate",U:103,u:103,pu:102,a:[["1000.1","4"]]})});
+  expect(restored.synced).toBe(true);
+  expect(restored.bestBid().qty).toBe(7);
+  expect(restored.bestAsk().qty).toBe(4);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(restored.bidFloor).toBe(997);
+  request.mockResolvedValueOnce(response(snap(112,1002)));
+  handlers.close();
+  restored.close();
+  const broken = createOrderBook({symbol:"BTCUSDT",market});
+  broken.connect(checkpoint);
+  callbacks.open();
+  callbacks.message({data:JSON.stringify({e:"depthUpdate",U:110,u:111,pu:109})});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(broken.bidFloor).toBe(999);
+  expect(broken.bestBid().qty).toBe(1);
+  expect(broken.updatedAt).toBe(0);
+  broken.close();
+});
+
+it.each(["stale", "foreign", "corrupt", "timeout"])("refreshes a %s checkpoint without publishing stale depth", async reason => {
+  const {book,request,handlers} = await setup();
+  const data = book.checkpoint();
+  book.close();
+  if (reason === "stale") await vi.advanceTimersByTimeAsync(31_000);
+  const next = createOrderBook({symbol:reason === "foreign" ? "ETHUSDT" : "BTCUSDT"});
+  request.mockResolvedValueOnce(response(snap(301, 1010)));
+  next.connect(reason === "corrupt" ? data.subarray(0,4) : data);
+  handlers.open();
+  expect(next.synced).toBe(false);
+  if (reason === "timeout") expect(request).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(reason === "timeout" ? 3001 : 0);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(next.bidFloor).toBe(1007);
+  expect(next.updatedAt).toBe(0);
+  next.close();
+});

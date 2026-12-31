@@ -81,6 +81,40 @@ export const ALIGNED_RANGE = `
 export async function rollupRange(pool, srcPrices, dstPrices, srcSnaps, dstSnaps, unit, lo, hi) {
   if (!lo || !hi || lo >= hi) return 0;
 
+  if (srcPrices === "ObMinuteLevels" || srcPrices === "ObHourLevels") {
+    // One atomic row per venue and period. The source counters only grow.
+    // Avoid re-expanding thousands of levels for unchanged hours every five
+    // minutes, and never replace a complete hour with a partly pruned source.
+    const { rowCount } = await pool.query(
+      `WITH b AS (${ALIGNED_RANGE}), totals AS (
+         SELECT s.symbol,s.exchange,${truncUtc('s."bucket"')} AS bucket,
+           sum(s.snaps)::int AS snaps,sum(s."midSum") AS mid
+         FROM "${srcSnaps}" s,b
+         WHERE s.bucket>=b.lo AND s.bucket<b.hi GROUP BY 1,2,3
+       ), changed AS MATERIALIZED (
+         SELECT t.* FROM totals t LEFT JOIN "${dstSnaps}" d USING(symbol,exchange,bucket)
+         WHERE d.snaps IS NULL OR t.snaps>d.snaps OR
+           (t.snaps=d.snaps AND cardinality(d.prices)=0)
+       )
+       INSERT INTO "${dstSnaps}" AS old (symbol,exchange,bucket,snaps,"midSum",prices,bids,asks)
+       SELECT t.symbol,t.exchange,t.bucket,t.snaps,t.mid,
+         array_agg(v.price ORDER BY v.price),array_agg(v.bid ORDER BY v.price),array_agg(v.ask ORDER BY v.price)
+       FROM changed t CROSS JOIN LATERAL (
+         SELECT r.price,sum(r."bidSum") AS bid,sum(r."askSum") AS ask
+         FROM "${srcPrices}" r
+         WHERE r.symbol=t.symbol AND r.exchange=t.exchange AND r.bucket>=t.bucket
+           AND r.bucket<t.bucket+($4::int * interval '1 hour')
+         GROUP BY r.price
+       ) v
+       GROUP BY t.symbol,t.exchange,t.bucket,t.snaps,t.mid
+       ON CONFLICT(symbol,exchange,bucket) DO UPDATE SET
+         snaps=excluded.snaps,"midSum"=excluded."midSum",prices=excluded.prices,bids=excluded.bids,asks=excluded.asks
+       WHERE old.snaps<excluded.snaps OR (old.snaps=excluded.snaps AND cardinality(old.prices)=0)`,
+      [lo, hi, unit, unit === "day" ? 24 : 1],
+    );
+    return rowCount ?? 0;
+  }
+
   const { rowCount } = await pool.query(
     `WITH b AS (${ALIGNED_RANGE})
      INSERT INTO "${dstPrices}" ("symbol","exchange","bucket","price","volSum","bidSum","askSum")
@@ -259,12 +293,12 @@ export async function rollupCascade(pool, opts = {}) {
   const log = opts.log ?? console;
   try {
     const h = await rollupLevel(
-      pool, "ObSnapshotRollup", "ObSnapshotRollupH",
+      pool, opts.packed ? "ObMinuteLevels" : "ObSnapshotRollup", "ObSnapshotRollupH",
       "ObRollupBucket", "ObRollupBucketH",
       "hour", CASCADE_CHUNK_HOURS, CASCADE_TAIL_HOURS,
     );
     const d = await rollupLevel(
-      pool, "ObSnapshotRollupH", "ObSnapshotRollupD",
+      pool, opts.packed ? "ObHourLevels" : "ObSnapshotRollupH", "ObSnapshotRollupD",
       "ObRollupBucketH", "ObRollupBucketD",
       "day", CASCADE_CHUNK_DAYS, CASCADE_TAIL_DAYS,
     );

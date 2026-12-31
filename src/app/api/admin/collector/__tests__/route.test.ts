@@ -31,6 +31,20 @@ describe("GET /api/admin/collector", () => {
     expect(res.status).toBe(404);
   });
 
+  it("keeps book chunks out of trade, footprint and big-trade counters", async () => {
+    asAdmin();
+    mockPrisma.$queryRaw.mockResolvedValueOnce([{symbol:"BTCUSDT",exchange:"binance-futures"}]);
+    mockPrisma.$queryRawUnsafe.mockClear().mockResolvedValue([{last_min:1,last_t:null}]);
+    expect((await GET(new Request(base))).status).toBe(200);
+    const calls = mockPrisma.$queryRawUnsafe.mock.calls;
+    expect(calls).toHaveLength(3);
+    for (const [sql, symbol, exchange] of calls) {
+      expect(sql).not.toContain("ObBookChunk");
+      expect(sql).not.toContain("BTCUSDT");
+      expect([symbol,exchange]).toEqual(["BTCUSDT","binance-futures"]);
+    }
+  });
+
   it("returns 200 with graceful collector fallback when collector env is unset", async () => {
     asAdmin();
     const res = await GET(new Request(base));

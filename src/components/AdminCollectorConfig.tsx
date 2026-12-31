@@ -8,7 +8,7 @@ import { Select } from "@/components/Select";
 // очистка истории карты ордеров. Пишет в /api/admin/collector/config и /purge.
 
 type Market = "spot" | "futures";
-type Item = { symbol: string; market: Market; minCoins: number; collectAll?: boolean; updatedAt?: string };
+type Item = { symbol: string; market: Market; minCoins: number; collectAll?: boolean; compactDefault?: boolean; updatedAt?: string };
 
 const baseAsset = (s: string) => s.toUpperCase().replace(/(USDT|USDC|BUSD|USD|FDUSD)$/i, "") || s;
 
@@ -33,7 +33,7 @@ export default function AdminCollectorConfig() {
   }, []);
 
   const setRow = (i: number, patch: Partial<Item>) =>
-    setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+    setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch, compactDefault: false } : x)));
   const addRow = () => setItems((xs) => [...xs, { symbol: "", market: "spot", minCoins: 0, collectAll: false }]);
 
   async function save() {
@@ -42,7 +42,7 @@ export default function AdminCollectorConfig() {
     try {
       const payload = {
         items: items
-          .filter((x) => x.symbol.trim() && (x.collectAll || x.minCoins > 0))
+          .filter((x) => !x.compactDefault && x.symbol.trim() && (x.collectAll || x.minCoins > 0))
           .map((x) => ({
             symbol: x.symbol.trim().toUpperCase(),
             market: x.market,
@@ -84,7 +84,13 @@ export default function AdminCollectorConfig() {
         <p className="mt-1 text-sm text-muted">
           Коллектор записывает уровень стакана, только если суммарный размер (bid+ask) на этой цене
           не меньше порога — в монетах базового актива. Больше порог → меньше данных и нагрузки на диск.
-          Читается коллектором каждые ~30&nbsp;с, редеплой не нужен.
+          Коллектор перечитывает настройки каждые 30&nbsp;с.
+          {items.some(x => x.compactDefault) && (
+            <span className="block mt-1">
+              В строках «Авто» Binance со сжатием сохраняет все размеры. Для остальных потоков действует указанный порог.
+              Измените значение, чтобы задать общий порог вручную.
+            </span>
+          )}
         </p>
         <div className="mt-4 card p-4 max-w-2xl">
           <div className="grid grid-cols-[1fr_110px_1fr_90px_auto] gap-2 text-xs text-faint mb-1">
@@ -132,7 +138,7 @@ export default function AdminCollectorConfig() {
                   checked={!!it.collectAll}
                   onChange={(e) => setRow(i, { collectAll: e.target.checked })}
                 />
-                все
+                {it.compactDefault ? "Авто" : "все"}
               </label>
               <button
                 onClick={() => removeRow(it.symbol.trim().toUpperCase(), it.market)}

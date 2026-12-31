@@ -11,14 +11,20 @@ export function closedDepthMinute(now: number) {
   return Math.floor((now - FLUSH_DELAY) / MINUTE) * MINUTE - MINUTE;
 }
 
-export const INTERVALS = ["1m", "5m", "15m", "1h"] as const;
+export const INTERVALS = ["1m", "5m", "15m", "1h", "4h", "12h", "1d", "1w"] as const;
 export type Interval = (typeof INTERVALS)[number];
 export type SymbolName = (typeof SYMBOLS)[number];
 export type Venue = (typeof EXCHANGES)[number];
-export const MINUTES = { "1m": 1, "5m": 5, "15m": 15, "1h": 60 };
+export const MINUTES = { "1m": 1, "5m": 5, "15m": 15, "1h": 60, "4h": 240, "12h": 720, "1d": 1440, "1w": 10080 };
 export const BANDS = [0.1, 0.25, 0.5, 1, 3, 5, 8] as const;
+// Agrees with collector/depth.mjs, in percent.
+export const INNER_BANDS = [0.05, 0.17, 0.37, 0.75, 2, 4, 6.5] as const;
 export const WINDOW = 120;
-export const align = (ms: number, step: number) => Math.floor(ms / step) * step;
+export function align(ms: number, step: number) {
+  // Binance weeks start on Monday 00:00 UTC. Unix epoch starts on Thursday.
+  const origin = step === MINUTES["1w"] * MINUTE ? 4 * 86400000 : 0;
+  return Math.floor((ms - origin) / step) * step + origin;
+}
 
 export type Reading = {
   exchange: string;
@@ -32,6 +38,7 @@ export type Reading = {
   trades: number | null;
   tradeDelta?: number | null;
   levels: number[] | null;
+  innerLevels?: number[];
   mask: number | null;
   epoch: number | null;
   samples: number | null;
@@ -48,6 +55,8 @@ export type DepthBar = {
   mask: number;
   z: (number | null)[] | null;
   history: number;
+  // Only for scored sub-bands. Do not send the 14 baseline values per bar.
+  inner?: Record<number, [number, number]>; // [z, volume]
 };
 export type Panel = {
   exchange: Venue;
@@ -115,15 +124,18 @@ export function calculatePanel(rows: Reading[], venue: Venue, interval: Interval
     const b = series[i];
     const closed = b.t + step <= minute + MINUTE;
     if (!b.levels) continue;
-    const scores = b.levels.map((value, k) => {
-      if (value < 0 || !(b.mask & (1 << k))) return null;
-      let n = 0,
-        mean = 0,
-        sum = 0;
+    function score(k: number, inner: boolean) {
+      function observed(bar: DepthBar) {
+        if (!bar.levels) return;
+        if (inner) return byTime.get(bar.t)?.innerLevels?.[k];
+        return bar.mask & (1 << k) ? bar.levels[k] : undefined;
+      }
+      const value = observed(b);
+      if (value == null || value < 0 || !Number.isFinite(value)) return null;
+      let n = 0, mean = 0, sum = 0;
       for (let j = i - HISTORY; j < i; j++) {
-        const prev = series[j];
-        const x = prev.levels?.[k];
-        if (x == null || x < 0 || !(prev.mask & (1 << k))) continue;
+        const x = observed(series[j]);
+        if (x == null || x < 0 || !Number.isFinite(x)) continue;
         n++;
         const d = x - mean;
         mean += d / n;
@@ -132,6 +144,17 @@ export function calculatePanel(rows: Reading[], venue: Venue, interval: Interval
       b.history = Math.max(b.history, n);
       if (!closed || n < MIN_SAMPLES || !(sum > 0)) return null;
       return +((value - mean) / Math.sqrt(sum / n)).toFixed(4);
+    }
+    const scores = b.levels.map((_, k) => {
+      const z = score(k, false);
+      if (z === null) {
+        const narrow = score(k, true);
+        if (narrow !== null) {
+          const value = byTime.get(b.t)!.innerLevels![k];
+          (b.inner ??= {})[k] = [narrow, +value.toPrecision(7)];
+        }
+      }
+      return z;
     });
     if (closed) b.z = scores;
   }

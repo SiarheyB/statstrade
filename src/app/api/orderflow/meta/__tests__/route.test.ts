@@ -31,6 +31,15 @@ describe("GET /api/orderflow/meta", () => {
     expect(body.indicators).toMatchObject({orderflowTape:true, orderflowDepth:true});
   });
 
+  it("keeps the normal market threshold outside Binance compact storage", async () => {
+    asUser();
+    mockPrisma.collectorConfig.findMany.mockResolvedValue([
+      { symbol: "BTCUSDT", market: "futures", minCoins: 500, collectAll: false, compactDefault: true },
+    ]);
+    const body = await (await GET()).json();
+    expect(body.minCoins).toEqual({ "BTCUSDT|futures": 500, "BTCUSDT|binance-futures": 0 });
+  });
+
   it("returns only indicator switches in the existing metadata response", async () => {
     asUser();
     mockFeatureConfig.getFeatureConfig.mockImplementation(async (key) => ({enabled:key !== "orderflowDepth", bins:30}));

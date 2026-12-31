@@ -21,7 +21,7 @@ export async function GET() {
       prisma.$queryRaw<{ symbol: string; exchange: string }[]>`
         SELECT DISTINCT symbol, exchange FROM "ObRollupBucket"
       `,
-      prisma.collectorConfig.findMany({ select: { symbol: true, market: true, minCoins: true, collectAll: true } }),
+      prisma.collectorConfig.findMany({ select: { symbol: true, market: true, minCoins: true, collectAll: true, compactDefault: true } }),
       orderflowIndicators(),
     ]);
     const symbols = Array.from(new Set(rows.map((r) => r.symbol))).sort();
@@ -30,7 +30,12 @@ export async function GET() {
     // — для подписи под фильтром на карте. 0 = режим «отбирать всё» (подпись
     // о пороге не показывается).
     const minCoins: Record<string, number> = {};
-    for (const c of cfg) minCoins[`${c.symbol}|${c.market}`] = c.collectAll ? 0 : c.minCoins;
+    for (const c of cfg) {
+      minCoins[`${c.symbol}|${c.market}`] = c.collectAll ? 0 : c.minCoins;
+      if (c.compactDefault && process.env.OB_COMPACT !== "false") {
+        minCoins[`${c.symbol}|binance-${c.market}`] = 0;
+      }
+    }
     return NextResponse.json({ symbols, exchanges, minCoins, indicators });
   } catch (err) {
     return serverError((err as Error).message);

@@ -640,6 +640,10 @@ model ObRollupBucketH {
   snaps    Int      @default(0)
   midSum   Float    @default(0)
 
+  prices   Float[]  @default([])
+  bids     Float[]  @default([])
+  asks     Float[]  @default([])
+
   @@id([symbol, exchange, bucket])
   @@index([symbol, bucket])
 }
@@ -650,6 +654,10 @@ model ObRollupBucketD {
   bucket   DateTime @db.Timestamptz(3)
   snaps    Int      @default(0)
   midSum   Float    @default(0)
+
+  prices   Float[]  @default([])
+  bids     Float[]  @default([])
+  asks     Float[]  @default([])
 
   @@id([symbol, exchange, bucket])
   @@index([symbol, bucket])
@@ -668,7 +676,7 @@ model ObTradeRollup {
   @@index([symbol, bucket]) // выборка по всем биржам (exchange="all")
 }
 
-// 7 bid + 7 ask volumes in USDT. A negative value denotes missing observations.
+// 7 bid + 7 ask volumes in USDT, optionally followed by 14 narrower bands. -1 means unknown.
 model ObDepthMinute {
   symbol   String
   exchange String
@@ -781,10 +789,54 @@ model ObLatestBook {
   @@id([symbol, exchange])
 }
 
-// Метаданные минутного бакета: сколько снапшотов в него попало (делитель для
-// усреднения «высоты стен») и Σ mid (для B/A-зоны ±1%). Маленькая таблица —
-// один ряд на (symbol,exchange,минута).
+// Independently decodable snapshot block. A restart can split a minute.
+model ObBookChunk {
+  symbol   String
+  exchange String
+  t        DateTime @db.Timestamptz(3)
+  lastT    DateTime @db.Timestamptz(3)
+  frames   Int
+  levels   Int
+  data     Bytes
+
+  @@id([symbol, exchange, t])
+  @@index([t])
+}
+
+model ObBookCheckpoint {
+  symbol   String
+  exchange String
+  t        DateTime @db.Timestamptz(3)
+  data     Bytes
+
+  @@id([symbol, exchange])
+}
+
+model ObDepthHour {
+  symbol   String
+  exchange String
+  bucket   DateTime @db.Timestamptz(3)
+  samples  Int      @db.SmallInt
+  latest   DateTime @db.Timestamptz(3)
+  o        Float
+  h        Float
+  l        Float
+  c        Float
+  sums     Float[]
+  counts   Int[]    @db.SmallInt
+  buy      Float?
+  sell     Float?
+  trades   BigInt?
+  delta    BigInt?
+
+  @@id([symbol, exchange, bucket])
+}
+
+// Snapshot counters, sum of mid prices and optional signed tick totals.
 model ObRollupBucket {
+  tickSize Float?
+  ticks    Int[]   @default([])
+  amounts  Float[] @default([])
   symbol   String
   exchange String
   bucket   DateTime @db.Timestamptz(3)
@@ -807,6 +859,8 @@ model CollectorConfig {
   // «Отбирать всё»: писать ВСЕ уровни стакана без порога (minCoins игнорируется,
   // шумовой фильтр по нотионалу тоже). Внимание: объём данных сильно растёт.
   collectAll Boolean  @default(false)
+  // Untouched original threshold. Only compact Binance feeds bypass it.
+  compactDefault Boolean @default(false)
   updatedAt  DateTime @updatedAt
 
   @@id([symbol, market])

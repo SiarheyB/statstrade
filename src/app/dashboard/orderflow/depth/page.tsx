@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  align,
   MINUTE,
   SYMBOLS,
   BANDS,
@@ -222,7 +223,8 @@ function Comparison({
   const [cursor, hover] = useState<Cursor | null>(null);
   const [position, setPosition] = useState({ view: initial, tick: 0 });
   const [prices, setPrices] = useState<Partial<Record<Venue, PriceRange>>>({});
-  const tick = Math.floor((data?.minute ?? 0) / (MINUTES[interval] * MINUTE));
+  const step = MINUTES[interval] * MINUTE;
+  const tick = Math.floor(align(data?.minute ?? 0, step) / step);
   const time = useMemo(() => atTick(position.view, tick - position.tick), [position, tick]);
   function navigate(update: (prev: TimeView) => TimeView) {
     hover(null);
@@ -349,7 +351,6 @@ function Comparison({
         <span className={s.hint} title={l.gestures}>
           {l.hint}
         </span>
-        {interval === "1m" && <span>{l.sampled}</span>}
         <span className={s.push}>
           {l.live} {fmtDateTime(data.minute + MINUTE)} ·{" "}
           {timezone === "auto" ? Intl.DateTimeFormat().resolvedOptions().timeZone : timezone}
