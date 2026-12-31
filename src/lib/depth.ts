@@ -39,6 +39,8 @@ export type Reading = {
   tradeDelta?: number | null;
   levels: number[] | null;
   innerLevels?: number[];
+  /** All minutes had visible orders but none covered even the inner edge. */
+  observedMask?: number | null;
   mask: number | null;
   epoch: number | null;
   samples: number | null;
@@ -57,6 +59,8 @@ export type DepthBar = {
   history: number;
   // Only for scored sub-bands. Do not send the 14 baseline values per bar.
   inner?: Record<number, [number, number]>; // [z, volume]
+  /** Z of observed orders only. Kept separate from verified depth. */
+  observed?: Record<number, number>;
 };
 export type Panel = {
   exchange: Venue;
@@ -111,7 +115,7 @@ function reading(row: Reading | undefined, t: number, step: number, minute: numb
   return b;
 }
 
-// Calendar slots stay in place across gaps. Only completely covered bands can signal.
+// Calendar slots stay in place across gaps. Never pool the three populations.
 export function calculatePanel(rows: Reading[], venue: Venue, interval: Interval, minute: number) {
   const step = MINUTES[interval] * MINUTE;
   const end = align(minute, step);
@@ -124,11 +128,18 @@ export function calculatePanel(rows: Reading[], venue: Venue, interval: Interval
     const b = series[i];
     const closed = b.t + step <= minute + MINUTE;
     if (!b.levels) continue;
-    function score(k: number, inner: boolean) {
+    const epoch = byTime.get(b.t)?.epoch;
+    function score(k: number, source: "full" | "inner" | "observed") {
       function observed(bar: DepthBar) {
         if (!bar.levels) return;
-        if (inner) return byTime.get(bar.t)?.innerLevels?.[k];
-        return bar.mask & (1 << k) ? bar.levels[k] : undefined;
+        const bit = 1 << k;
+        if (source === "full") return bar.mask & bit ? bar.levels[k] : undefined;
+        const row = byTime.get(bar.t);
+        if (source === "inner") return row?.innerLevels?.[k];
+        // A resync discards previously seen far orders. Mixing old and new
+        // books would make the reset itself look like a liquidity change.
+        if (row?.epoch === epoch && row?.observedMask && (row.observedMask & bit) &&
+            !(bar.mask & bit) && bar.levels[k] > 0) return bar.levels[k];
       }
       const value = observed(b);
       if (value == null || value < 0 || !Number.isFinite(value)) return null;
@@ -141,17 +152,20 @@ export function calculatePanel(rows: Reading[], venue: Venue, interval: Interval
         mean += d / n;
         sum += d * (x - mean);
       }
-      b.history = Math.max(b.history, n);
+      if (source !== "observed") b.history = Math.max(b.history, n);
       if (!closed || n < MIN_SAMPLES || !(sum > 0)) return null;
       return +((value - mean) / Math.sqrt(sum / n)).toFixed(4);
     }
     const scores = b.levels.map((_, k) => {
-      const z = score(k, false);
+      const z = score(k, "full");
       if (z === null) {
-        const narrow = score(k, true);
+        const narrow = score(k, "inner");
         if (narrow !== null) {
           const value = byTime.get(b.t)!.innerLevels![k];
           (b.inner ??= {})[k] = [narrow, +value.toPrecision(7)];
+        } else if (closed) {
+          const visible = score(k, "observed");
+          if (visible !== null) (b.observed ??= {})[k] = visible;
         }
       }
       return z;

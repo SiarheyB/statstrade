@@ -29,6 +29,23 @@ const row = (i: number, x: number): Reading => ({
 });
 const history = Array.from({ length: 30 }, (_, i) => row(i - 30, 99 + 2 * (i % 2)));
 const bar = (rows: Reading[]) => calculatePanel(rows, "binance-spot", "1m", end).at(-1)!;
+it("keeps sparse observations out of confirmed scores, and never compares different book sessions", () => {
+  const observed = (r:Reading) => ({...r, mask: 0, observedMask: 129});
+  const past = history.map(observed);
+  const now = observed(row(0,110));
+  const scored = bar([...past,now]);
+  expect(scored.observed).toEqual({0:10, 7:-10});
+  expect(scored.mask).toBe(0);
+  expect(scored.z?.every(z => z === null)).toBe(true);
+  expect(bar([...past,{...now,epoch:12}]).observed).toBeUndefined();
+  expect(bar([...history,now]).observed).toBeUndefined();
+  expect(bar([...past.slice(7),now]).observed).toBeUndefined();
+  expect(bar([...past.slice(6),now]).observed?.[0]).toBe(10);
+  expect(bar([...past,observed(row(0,-1))]).observed?.[0]).toBeUndefined();
+  expect(bar([...past,observed(row(0,0))]).observed?.[0]).toBeUndefined();
+  expect(bar([...past,{...now,mask:1}]).observed?.[0]).toBeUndefined();
+  expect(calculatePanel([...past,now], "binance-spot","5m",end).at(-1)?.observed).toBeUndefined();
+});
 it("scores each side and band strictly against its own past", () => {
   const b = bar([...history, row(0, 110), row(1, 10000), { ...row(0, 0), exchange: "binance-futures" }]);
   expect(b.z?.[0]).toBe(10);

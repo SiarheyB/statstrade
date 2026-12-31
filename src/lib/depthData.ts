@@ -27,19 +27,39 @@ export async function readDepth(
   const where = Prisma.sql`symbol=${symbol} AND exchange IN (${Prisma.join(EXCHANGES)})
     AND bucket BETWEEN ${new Date(from)} AND ${new Date(minute)}`;
   const group = Prisma.sql`date_bin(${step}::int * interval '1 minute',bucket,'2000-01-01 UTC'::timestamptz)`;
-  // Unroll the fixed 14 columns rather than expanding every minute into 14 records.
-  const averages = Prisma.join(
-    Array.from({ length: 14 }, (_, i) => {
-      const field = Prisma.sql`levels[${i + 1}::int]`;
-      return Prisma.sql`CASE WHEN MIN(${field})<0 THEN -1 ELSE AVG(${field}) END`;
-    }),
-  );
-  const inner = Prisma.join(Array.from({length:14}, (_,i) => {
-    const field = Prisma.sql`levels[${i+15}::int]`;
-    return Prisma.sql`CASE WHEN count(${field})=count(*) AND min(${field})>=0 THEN avg(${field}) ELSE -1 END`;
-  }));
+  // Match the hourly archive. Count expected minutes, including gaps. Only the
+  // forming candle uses elapsed time, and it cannot contribute a Z-score.
+  const start = align(minute, step * MINUTE);
+  const elapsed = (minute - start) / MINUTE + 1;
+  // Keep the 14 independent aggregates in a single scan. A confirmed average
+  // never contains partial volumes. Still expose visible volume for the studies.
+  const bands = Array.from({ length: 14 }, (_, i) => {
+    // Fixed column indices only. Identical expressions let PostgreSQL share
+    // aggregate states instead of binding hundreds of repeated parameters.
+    const level = Prisma.raw(`levels[${i + 1}]`);
+    const inner = Prisma.raw(`levels[${i + 15}]`);
+    const bit = Prisma.raw(String(1 << i));
+    const valid = Prisma.sql`(mask & ${bit}) <> 0 AND ${level} >= 0`;
+    const covered = Prisma.sql`count(*) FILTER (WHERE ${valid})`;
+    const narrow = Prisma.sql`count(*) FILTER (WHERE ${inner} >= 0)`;
+    return {
+      mask: Prisma.sql`CASE WHEN ${covered} >= needed THEN ${bit} ELSE 0 END`,
+      volume: Prisma.sql`CASE WHEN ${covered} >= needed THEN avg(${level}) FILTER (WHERE ${valid})
+        WHEN min(${level}) >= 0 THEN avg(${level}) ELSE -1 END`,
+      inner: Prisma.sql`CASE WHEN ${narrow} >= needed
+        THEN avg(${inner}) FILTER (WHERE ${inner} >= 0) ELSE -1 END`,
+      // Only a consistently partial band is comparable to other partial
+      // bars. A single verified minute or missing observation rules it out.
+      observed: Prisma.sql`CASE WHEN ${covered} = 0 AND ${narrow} = 0
+        AND min(${level}) > 0 THEN ${bit} ELSE 0 END`,
+    };
+  });
   return db.$queryRaw<Reading[]>`
-    WITH depth AS (
+    WITH minutes AS (
+      SELECT *, CASE WHEN bucket >= ${new Date(start)}
+        THEN ${Math.ceil(elapsed * .8)}::int ELSE ${Math.ceil(step * .8)}::int END AS needed
+      FROM "ObDepthMinute" WHERE ${where}
+    ), depth AS (
       SELECT exchange, ${group} AS t, count(*)::int AS samples,MAX(bucket) AS latest,
         -- During rollout the coverage columns may not exist yet. Missing keys yield NULL.
         -- FILTER runs before to_jsonb, so only the last minute per venue is converted.
@@ -47,10 +67,14 @@ export async function readDepth(
         MAX((to_jsonb(dm)->>'askDepthBps')::smallint) FILTER (WHERE bucket=${new Date(minute)}) AS "askDepthBps",
         CASE WHEN MIN(epoch)=MAX(epoch) THEN MIN(epoch) END AS epoch,
         SUM("tradeCount") AS prints, SUM("tradeDelta")::float8 AS delta,
-        bit_and(mask) AS mask, ARRAY[${averages}] AS levels, ARRAY[${inner}] AS "innerLevels",
+        ${Prisma.join(bands.map(b => b.mask), " | ")} AS mask,
+        ARRAY[${Prisma.join(bands.map(b => b.volume))}] AS levels,
+        ARRAY[${Prisma.join(bands.map(b => b.inner))}] AS "innerLevels",
+        CASE WHEN count(*) = ${step} THEN ${Prisma.join(bands.map(b => b.observed), " | ")}
+          ELSE 0 END AS "observedMask",
         (array_agg(o ORDER BY bucket))[1] AS o, MAX(h) AS h, MIN(l) AS l,
         (array_agg(c ORDER BY bucket DESC))[1] AS c
-      FROM "ObDepthMinute" dm WHERE ${where} GROUP BY 1,2
+      FROM minutes dm GROUP BY 1,2,needed
     ), tape AS (
       SELECT exchange, ${group} AS t, SUM("buyVol") AS buy, SUM("sellVol") AS sell,
              SUM(trades)::float8 AS trades
@@ -60,7 +84,7 @@ export async function readDepth(
       WHERE symbol=${symbol} AND exchange IN (${Prisma.join(EXCHANGES)}) AND interval=${interval}
         AND t BETWEEN ${new Date(from)} AND ${new Date(minute)}
     )
-    SELECT exchange,t, d.levels,d."innerLevels",d.mask,d.epoch,d.samples,d.latest,d."bidDepthBps",d."askDepthBps",
+    SELECT exchange,t, d.levels,d."innerLevels",d.mask,d."observedMask",d.epoch,d.samples,d.latest,d."bidDepthBps",d."askDepthBps",
            COALESCE(k.o,d.o) AS o, COALESCE(k.h,d.h) AS h, COALESCE(k.l,d.l) AS l, COALESCE(k.c,d.c) AS c,
            f.buy,f.sell,f.trades,
            CASE WHEN d.prints=f.trades THEN d.delta END AS "tradeDelta"

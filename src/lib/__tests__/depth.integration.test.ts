@@ -5,6 +5,58 @@ import { MINUTE, calculatePanel, compactUpdate, type Reading } from "../depth";
 
 const t = Date.UTC(2026, 1, 10, 1);
 
+it.each([["5m",5],["15m",15],["1h",60]] as const)(
+  "uses the 80%% minute rule separately by side and width for %s without averaging incomplete levels into confirmed depth",
+  async (interval, minutes) => {
+    await prisma.$transaction(async tx => {
+      for (const table of ["ObDepthMinute", "ObTradeRollup", "ObCandle"])
+        await tx.$executeRawUnsafe(`CREATE TEMP TABLE "${table}" (LIKE public."${table}") ON COMMIT DROP`);
+      const need = minutes * 4 / 5;
+      await tx.$executeRaw`INSERT INTO "ObDepthMinute" (symbol,exchange,bucket,levels,mask,epoch,o,h,l,c)
+        SELECT 'BTCUSDT','binance-futures',${new Date(t)}::timestamptz+i*interval '1 minute',
+          array_fill((CASE WHEN i<${need} THEN 10 ELSE 990 END)::real,ARRAY[14]) ||
+          array_fill((CASE WHEN i<${need} THEN 5 ELSE -1 END)::real,ARRAY[7]) ||
+          array_fill((CASE WHEN i<${need-1} THEN 6 ELSE -1 END)::real,ARRAY[7]),
+          (CASE WHEN i<${need} THEN 1 ELSE 0 END) + (CASE WHEN i<${need-1} THEN 128 ELSE 0 END),
+          42,99,102,98,100 FROM generate_series(0,${minutes-1}::int) i`;
+      const read = async () => (await readDepth("BTCUSDT", interval, t, t+(minutes-1)*MINUTE, tx))[0];
+      const bar = await read();
+      expect(bar.mask).toBe(1);
+      expect(bar.levels?.[0]).toBe(10);
+      expect(bar.innerLevels?.[1]).toBe(5);
+      expect(bar.innerLevels?.[7]).toBe(-1);
+      expect(bar.observedMask).toBe(0);
+      await tx.$executeRaw`DELETE FROM "ObDepthMinute" WHERE bucket=${new Date(t)}`;
+      expect((await read()).mask).toBe(0);
+    });
+  },
+);
+
+it("keeps a distinct series of observed limit volumes in old 14-level rows, excluding mixed minutes and holes", async () => {
+  await prisma.$transaction(async tx => {
+    for (const table of ["ObDepthMinute", "ObTradeRollup", "ObCandle"])
+      await tx.$executeRawUnsafe(`CREATE TEMP TABLE "${table}" (LIKE public."${table}") ON COMMIT DROP`);
+    await tx.$executeRaw`INSERT INTO "ObDepthMinute" (symbol,exchange,bucket,levels,mask,epoch,o,h,l,c)
+      SELECT 'BTCUSDT','binance-futures',${new Date(t)}::timestamptz+i*interval '1 minute',
+        array_fill((CASE WHEN i>=150 THEN 104 ELSE 99+2*(i/5%2) END)::real,ARRAY[14]),
+        CASE WHEN i%5=0 THEN 7 ELSE 3 END, 42,99,102,98,100 FROM generate_series(0,154) i`;
+    const end = t+154*MINUTE;
+    const load = async () => {
+      const rows = await readDepth("BTCUSDT", "5m", t, end, tx);
+      return calculatePanel(rows, "binance-futures", "5m", end).at(-1)!;
+    };
+    const bar = await load();
+    expect(bar.z?.[0]).toBe(4);
+    expect(bar.z?.[3]).toBeNull();
+    expect(bar.observed?.[3]).toBe(4);
+    expect(bar.observed?.[2]).toBeUndefined();
+    await tx.$executeRaw`DELETE FROM "ObDepthMinute" WHERE bucket=${new Date(end-MINUTE)}`;
+    const gap = await load();
+    expect(gap.observed).toBeUndefined();
+    expect(gap.z?.[0]).toBe(4);
+  });
+});
+
 it("keeps depth and trade delta available across the coverage migration", async () => {
   await prisma.$transaction(async (tx) => {
     // Reproduce the schema used by a collector that has not received the coverage migration yet.

@@ -13,6 +13,7 @@ export default function ZoneSummary({ zone, pinned, locale }: {zone:MapZone; pin
       <span>{info.range}{pinned && " USDT"}</span>
       {info.exact != null && <span><b>{pinned ? info.exact : info.compact}</b> USDT</span>}
       <span className={styles.zoneScore}>Z {info.score}</span>
+      {zone.observed && <span title={mapCopy[locale].observedHint}>{mapCopy[locale].observedShort}</span>}
       {pinned && <span className={styles.explanation}>{info.explanation}</span>}
     </div>
   );

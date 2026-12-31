@@ -55,6 +55,7 @@ export function MapControls({
   change,
   depthAllowed,
   supported,
+  supportsObserved,
   market,
   layers: options,
   minPct,
@@ -64,6 +65,7 @@ export function MapControls({
 }: Common & {
   depthAllowed: boolean;
   supported: boolean;
+  supportsObserved: boolean;
   market: boolean;
   layers: ([string, string, boolean, (on: boolean) => void] | false | undefined)[];
   minPct: number;
@@ -184,6 +186,10 @@ export function MapControls({
                 {name}
               </label>
             ))}
+            {supportsObserved && <label title={l.observedHint}>
+              <input type="checkbox" checked={d.observed} onChange={(e) => set({ observed: e.target.checked })}/>
+              {l.observed}
+            </label>}
             <label title={l.info}>
               <input
                 type="checkbox"
@@ -197,7 +203,7 @@ export function MapControls({
             </button>
           </div>
           <p className="text-muted">
-            {l.desc} {l.partialInfo}
+            {l.desc} {l.partialInfo} {supportsObserved && d.observed && l.observedHint}
           </p>
         </div>
       )}

@@ -90,24 +90,24 @@ export function ProfileValues({ level, base, locale, symbol }: { level: VolumePr
   </>;
 }
 
-function Quotes({ candle, locale, symbol }: { candle?: Candle; locale: Locale; symbol: string }) {
+function Quotes({ candle, locale, symbol }: { candle: Candle; locale: Locale; symbol: string }) {
   const fmt = formats[locale];
-  const digits = precision(candle?.c ?? 0, symbol);
-  const delta = candle ? candle.c - candle.o : 0;
-  const pct = candle?.o ? delta / candle.o * 100 : null;
+  const digits = precision(candle.c, symbol);
+  const delta = candle.c - candle.o;
+  const pct = candle.o ? delta / candle.o * 100 : null;
   return <div className={styles.quotes} data-direction={Math.sign(delta)}>
     <div className={styles.fields}>
       {fields.map((field, i) => {
-        const value = candle ? fmt.price[digits](candle[field]) : "—";
+        const value = fmt.price[digits](candle[field]);
         return <span key={field} aria-label={copy[locale].fields[i] + " " + value}>
           <small>{field.toUpperCase()}</small>{value}
         </span>;
       })}
     </div>
-    {candle ? <span className={styles.change}>
+    <span className={styles.change}>
       <span>{fmt.diff[digits](delta)}</span>
       {pct !== null && <b>{fmt.diff[pct !== 0 && Math.abs(pct) < .005 ? 3 : 2](pct)}%</b>}
-    </span> : <span className={styles.change}>—</span>}
+    </span>
   </div>;
 }
 
@@ -132,7 +132,7 @@ export default function ChartHeader<Z extends Zone = never>({
   const wall = focus?.wall;
   const imbalance = focus?.imbalance;
   const profile = focus?.profile;
-  const candle = focus ? focus.candle : last;
+  const candle = focus?.candle;
   const clear = useCallback(() => setSelection(undefined), []);
   const dismiss = useCallback(() => { clear(); onLeave(); }, [clear, onLeave]);
 
@@ -171,9 +171,9 @@ export default function ChartHeader<Z extends Zone = never>({
   };
 
   return <div className={styles.container} data-chart-header="" onMouseLeave={onLeave}>
-    <div role="group" aria-label={symbol + " · " + interval} className={styles.row}>
+    <div role="group" aria-label={symbol + " · " + interval} className={styles.row} data-no-quotes={!candle || undefined}>
       <div className={styles.ticker}>{icon}<strong>{symbol}</strong><span>{interval}</span></div>
-      <Quotes candle={candle} locale={locale} symbol={symbol}/>
+      {candle && <Quotes candle={candle} locale={locale} symbol={symbol}/>}
       {zone && renderZone ? renderZone(zone, pinned)
         : imbalance && focus ? <div className={styles.context}>
           <strong>{l.imbalance} · {fmtTimeHM(candle?.t ?? focus.time, timezone)}</strong>

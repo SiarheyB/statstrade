@@ -44,10 +44,6 @@ export function paintZones(
     const a = sy(zone.inner),
       b = sy(zone.outer);
     if (Math.min(a, b) >= plotH || Math.max(a, b) < 0) continue;
-    const fade = ctx.createLinearGradient(0, a, 0, b);
-    fade.addColorStop(0, zone.color);
-    fade.addColorStop(1, zone.color + "22");
-    ctx.fillStyle = fade;
     const y = Math.min(a, b);
     const width = Math.max(1, end - x);
     const height = Math.max(1, Math.abs(a - b));
@@ -55,8 +51,32 @@ export function paintZones(
     if (inside && hover.mx >= x && hover.mx < x + width && hover.my >= y && hover.my < y + height) {
       hovered = zone;
     }
-    const strength = Math.min(0.95, 0.48 + 0.065 * Math.abs(zone.z));
-    ctx.globalAlpha = (opacity / 100) * (hovered === zone ? 1 : strength);
+    const strength = Math.min(0.95, 0.62 + 0.065 * Math.abs(zone.z));
+    const alpha = (opacity / 100) * (hovered === zone ? 1 : strength);
+    if (zone.observed) {
+      // Sparse updates describe a band, not a continuous wall. Cap the work
+      // to visible pixels even when zoomed into a much larger band.
+      const left = Math.max(x, plotX), right = Math.min(x + width, plotX + plotW);
+      const top = Math.max(0, y), bottom = Math.min(y + height, plotH);
+      ctx.fillStyle = ctx.strokeStyle = zone.color;
+      ctx.globalAlpha = alpha * (hovered === zone ? .32 : .15);
+      ctx.fillRect(left, top, right - left, bottom - top);
+      ctx.globalAlpha = alpha * .8;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      // Lines x+y=d, intersected with this cell without a clip per stripe.
+      for (let d = Math.ceil((left + top) / 6) * 6; d < right + bottom; d += 6) {
+        ctx.moveTo(Math.max(left, d - bottom), Math.min(bottom, d - left));
+        ctx.lineTo(Math.min(right, d - top), Math.max(top, d - right));
+      }
+      ctx.stroke();
+      continue;
+    }
+    const fade = ctx.createLinearGradient(0, a, 0, b);
+    fade.addColorStop(0, zone.color);
+    fade.addColorStop(1, zone.color + "44");
+    ctx.fillStyle = fade;
+    ctx.globalAlpha = alpha;
     ctx.fillRect(x, y, width, height);
   }
   ctx.restore();

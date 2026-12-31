@@ -65,7 +65,7 @@ import { useWakeLock } from "@/lib/useWakeLock";
 import { readChartPrefs, writeChartPrefs, prefString } from "@/lib/chartPrefs";
 import { appendOlderHistory } from "@/lib/chartHistory";
 
-import { BANDS, MIN_SAMPLES, mergeDepth, type DepthFrame } from "@/lib/depth";
+import { BANDS, MINUTES, MIN_SAMPLES, mergeDepth, type DepthFrame } from "@/lib/depth";
 import { useMarketFeed } from "./useMarketFeed";
 import { useMapDetail } from "./useMapDetail";
 import { formatThreshold, mapCopy } from "./mapCopy";
@@ -282,12 +282,12 @@ export default function OrderflowPage() {
     if (!panel) return t("common.loading");
     if (!panel.bars.some(b => b.levels)) return l.missing;
     if (!prefs.depth.visible || !interval || !feed.data) return null;
-    const status = depthHealth(panel.bars, interval, feed.data.minute);
+    const status = depthHealth(panel.bars, interval, feed.data.minute, prefs.depth.observed);
     if (!status) return null;
     if (status.kind === "warm") return l.warm + " " + status.n + "/" + MIN_SAMPLES;
     if (status.kind === "missing") return l.missingBar;
     return status.kind === "partial" ? l.shallow : l.stable;
-  }, [depthEnabled, feed.error, feed.data, interval, t, panel, l, prefs.depth.visible]);
+  }, [depthEnabled, feed.error, feed.data, interval, t, panel, l, prefs.depth.visible, prefs.depth.observed]);
 
   const details = panels.filter(key => {
     if (key === "volumeProfile") return access?.volumeProfile;
@@ -1403,6 +1403,7 @@ export default function OrderflowPage() {
           </button>
         </header>
         {filters && <MapControls prefs={prefs} change={change} market={market} depthAllowed={depthAllowed} supported={!!interval}
+          supportsObserved={!!interval && MINUTES[interval] < 240}
           minPct={minPct} brightness={brightness} setMinPct={setMinPct} setBrightness={setBrightness}
           layers={[
             ["of.showLiq", "of.hintShowLiq", showLiq, setShowLiq],
@@ -1491,6 +1492,7 @@ export default function OrderflowPage() {
               <span><i className="bg-profit"/>{l.bid}</span>
               <span><i className="bg-loss"/>{l.ask}</span>
               {interval && prefs.depth.visible && <span className={styles.zone} title={l.desc}>|Z| ≥ {formatThreshold(prefs.depth.threshold, locale)}</span>}
+              {regions.some(z => z.observed) && <span title={l.observedHint}><i className={styles.hatch}/>{l.observedShort}</span>}
               {showAbsorption && <span><i className="bg-warn"/>{t("of.absorptionLabel")}</span>}
               {showLiq && hm && <span title={t("of.legendWalls") + " " + l.walls}>{t("of.maxWall")} {fmtVal(hm?.maxVal ?? 0)} {base}</span>}
               {depthStatus && <span role="status">{depthStatus}</span>}

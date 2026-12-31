@@ -16,6 +16,7 @@
   padding: 5px 9px 5px 11px;
   min-height: 40px;
 }
+.row[data-no-quotes] { grid-template-columns: max-content minmax(0,1fr) max-content; }
 .ticker, .quotes, .quotes span, .context, .actions, .expanded, .panel, .panelValues {
   display: flex;
   align-items: center;
@@ -124,7 +125,9 @@
 }
 @container readout (max-width: 760px) {
   .row { grid-template-columns: max-content minmax(0,1fr) max-content; }
-  .container .row > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; border-left: none; padding-left: 0; min-height: 22px; }
+  .container .row > :is(.quotes, .ticker) + :not(.quotes, .actions) {
+    grid-column: 1 / -1; grid-row: 2; border-left: none; padding-left: 0; min-height: 22px;
+  }
   .actions { grid-column: 3; grid-row: 1; }
   .wide { display: inline; }
   .narrow { display: none; }
@@ -136,11 +139,11 @@
   .quotes .change { grid-column: 2; grid-row: 1; justify-content: end; }
   .change span { display:inline; }
   .change b:before, .change b:after { display:inline; }
-  .container .row > :nth-child(3) { grid-row: 3; }
+  .container .row > .quotes + :not(.actions) { grid-row: 3; }
   .ticker > [aria-hidden] { display:grid; }
 }
 @container readout (max-width: 390px) {
-  .container .row > :nth-child(3) { min-height: 38px; align-content: center; }
+  .container .row > :is(.quotes, .ticker) + :not(.quotes, .actions) { min-height: 38px; align-content: center; }
   .wide { display: none; }
   .narrow { display: inline; }
   .quotes { font-size: 11px; gap: 3px; flex-wrap: wrap; }

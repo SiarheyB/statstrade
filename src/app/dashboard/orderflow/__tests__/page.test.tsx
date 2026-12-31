@@ -473,20 +473,24 @@ describe('OrderflowPage', () => {
     expect(header).toHaveTextContent('724,86 BTC');
     fireEvent.keyDown(window,{key:'Escape'});
     expect(header).not.toHaveTextContent('724,86 BTC');
-    expect(header).toHaveTextContent(/C\s*100,00/);
+    expect(header.querySelector("small")).toBeNull();
     fireEvent.click(screen.getByText('of.showLiq'));
     fireEvent.mouseMove(canvas,point);
     expect(header).not.toHaveTextContent('of.tipLimitOrder');
     expect(fetch).toHaveBeenCalledTimes(before);
   });
 
-  async function renderWithZone() {
+  async function renderWithZone(withObserved = false) {
     localStorage.setItem('orderflow.settings', JSON.stringify({ showLiq:false, depth:{visible:true} }));
     const calls = vi.fn(async (url: string) => {
       if (!url.startsWith('/api/orderflow/depth?')) return routerFetch(url);
       const frame = await (await routerFetch(url)).json();
       frame.panels[0].bars[0].t = CANDLES[30].t;
       frame.panels[0].bars[0].levels[0] = 802390.1;
+      if (withObserved) {
+        frame.panels[0].bars[0].mask = 1;
+        frame.panels[0].bars[0].observed = {3:4};
+      }
       return Response.json(frame);
     });
     vi.stubGlobal('fetch', calls);
@@ -538,6 +542,7 @@ describe('OrderflowPage', () => {
     move(inside.clientY);
     fireEvent.mouseLeave(canvas);
     expect(info()).toBeNull();
+    expect(header.querySelector("small")).toBeNull();
     expect(calls).toHaveBeenCalledTimes(before);
   });
 
@@ -641,6 +646,23 @@ describe('OrderflowPage', () => {
     expect(screen.queryByText('Дельта сделок')).toBeNull();
     expect(screen.queryByText('of.imbalanceTitle')).toBeNull();
     expect(screen.getByText('of.volumeProfile')).toBeVisible();
+  });
+
+  it('can hide observed-only volume without losing verified zones or refetching depth', async () => {
+    const {calls, before, move, inside, info} = await renderWithZone(true);
+    expect(screen.getByText('Только видимые заявки')).toBeVisible();
+    fireEvent.click(screen.getByText('Диапазоны и цвета'));
+    const checkbox = screen.getByRole('checkbox', {name:'Частичные данные'});
+    expect(checkbox).toBeChecked();
+    fireEvent.click(checkbox);
+    expect(screen.queryByText('Только видимые заявки')).toBeNull();
+    expect(screen.getByRole('button',{name:'Z-score'})).toHaveAttribute('aria-pressed','true');
+    expect(JSON.parse(localStorage.getItem('orderflow.settings')!).depth.observed).toBe(false);
+    move(inside.clientY);
+    expect(info()).toHaveTextContent('802,4 тыс. USDT');
+    fireEvent.click(checkbox);
+    expect(screen.getByText('Только видимые заявки')).toBeVisible();
+    expect(calls).toHaveBeenCalledTimes(before);
   });
 
   it('shows only active layer sliders and removes the entire row when both layers are off', async () => {

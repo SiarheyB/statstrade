@@ -22,7 +22,7 @@ export function marketSupport(symbol: string, exchange: string, range: string) {
 
 // Older, valid zones must not conceal a current gap. The open candle
 // is deliberately excluded even when it already contains observations.
-export function depthHealth(bars: Panel["bars"], interval: Interval, minute: number) {
+export function depthHealth(bars: Panel["bars"], interval: Interval, minute: number, showObserved = false) {
   const end = minute + MINUTE;
   const step = MINUTES[interval] * MINUTE;
   const latest = bars.at(-1);
@@ -32,7 +32,7 @@ export function depthHealth(bars: Panel["bars"], interval: Interval, minute: num
       return { kind: "warm", n: latest.history } as const;
     return { kind: "missing" } as const;
   }
-  if (closed.inner || closed.z?.some(z => z !== null)) return null;
+  if (closed.inner || closed.z?.some(z => z !== null) || (showObserved && closed.observed)) return null;
   if (!closed.mask && (!closed.history || !closed.z)) return { kind: "partial" } as const;
   if (closed.history < MIN_SAMPLES) return { kind: "warm", n: closed.history } as const;
   return { kind: "stable" } as const;
@@ -47,6 +47,7 @@ export function mapPrefs(p: Record<string, unknown> = {}) {
     cumulative: p.cumulative === true,
     depth: {
       visible: d.visible !== false,
+      observed: d.observed !== false,
       profile: d.profile === true,
       threshold:
         typeof d.threshold === "number" && d.threshold >= 1 && d.threshold <= 6

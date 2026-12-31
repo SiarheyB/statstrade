@@ -26,19 +26,21 @@ export function short(n: number | null) {
   const unit = a >= 1e9 ? 1e9 : a >= 1e6 ? 1e6 : a >= 1e3 ? 1e3 : 1;
   return String(+(n / unit).toFixed(2)) + (unit === 1e9 ? "B" : unit === 1e6 ? "M" : unit === 1e3 ? "K" : "");
 }
-export function zones(bar: DepthBar, settings: Settings) {
-  const result: { inner: number; outer: number; color: string; z: number; band: number }[] = [];
+export function zones(bar: DepthBar, settings: Settings & { observed?: boolean }) {
+  const result: { inner: number; outer: number; color: string; z: number; band: number; observed?: boolean }[] = [];
   if (!settings.visible || !bar.price || !bar.z) return result;
   const close = bar.price[3];
   for (const [k, full] of bar.z.entries()) {
-    const z = full ?? bar.inner?.[k]?.[0] ?? null;
+    const verified = full ?? bar.inner?.[k]?.[0];
+    const z = verified ?? (settings.observed ? bar.observed?.[k] : undefined);
     const band = k % 7;
-    if (z === null || Math.abs(z) < settings.threshold || !settings.bands[band]) continue;
+    if (z == null || Math.abs(z) < settings.threshold || !settings.bands[band]) continue;
     const sign = k < 7 ? -1 : 1;
     const inner = close * (1 + (sign * (BANDS[band - 1] ?? 0)) / 100);
-    const outer = close * (1 + (sign * (full === null ? INNER_BANDS[band] : BANDS[band])) / 100);
+    const narrow = full === null && verified != null;
+    const outer = close * (1 + (sign * (narrow ? INNER_BANDS[band] : BANDS[band])) / 100);
     const color = settings.colors[(k < 7 ? 0 : 2) + (z < 0 ? 1 : 0)];
-    result.push({ inner, outer, z, color, band: k });
+    result.push({ inner, outer, z, color, band: k, observed: verified == null });
   }
   return result;
 }

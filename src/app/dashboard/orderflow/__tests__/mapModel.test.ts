@@ -107,6 +107,24 @@ function context() {
   return { ctx, gradient, canvas: ctx as unknown as CanvasRenderingContext2D };
 }
 describe.each(["light", "dark"] as const)("drawing the unified map in %s mode", (theme) => {
+  it("distinguishes observed-only zones and respects filters, including at the band boundary", () => {
+    const bar = { ...panel.bars[0], mask:129, z:Array(14).fill(null), observed:{3:3, 10:-2.99} };
+    const data: Panel = {exchange:"binance-futures", bars:[bar]};
+    const d = mapPrefs().depth;
+    const zones = mapZones(data, "5m", d, theme);
+    expect(zones).toMatchObject([{inner:99.5, outer:99, volume:10, band:3, z:3, observed:true}]);
+    expect(mapZones(data, "5m", {...d, observed:false}, theme)).toEqual([]);
+    expect(mapZones(data, "5m", {...d, bands:d.bands.map((_,k)=>k!==3)}, theme)).toEqual([]);
+    expect(mapZones(data, "5m", {...d, threshold:1}, theme)).toHaveLength(2);
+    expect(mapPrefs({depth:{observed:false}}).depth.observed).toBe(false);
+    const {ctx,canvas} = context();
+    const hit = paintZones(canvas,zones,85,t=>t/1500,p=>100+(100-p)*100,computePlotLayout(960,450),{mx:225,my:170});
+    expect(ctx.stroke).toHaveBeenCalled();
+    expect(ctx.fillText).not.toHaveBeenCalled();
+    expect(hit).toBe(zones[0]);
+    expect(zoneSummary(zones[0],"ru").exact).toBe("≈10");
+    expect(zoneSummary(zones[0],"en").compact).toBe("≈10");
+  });
   it("draws only the gradients, including for the strongest visible bid and ask", () => {
     const { ctx, gradient, canvas } = context();
     const layout = computePlotLayout(960, 450);

@@ -8,6 +8,9 @@ export const mapCopy = {
     ...copy.ru,
     missingBar: "Недостаточно данных за последнюю закрытую свечу",
     shallow: "Недостаточная глубина для Z-score",
+    observed: "Частичные данные",
+    observedHint: "Штриховка показывает отклонение объёма только видимых заявок. Сравнение идёт с такими же неполными данными после последней синхронизации стакана. Изменение охвата может повлиять на результат.",
+    observedShort: "Только видимые заявки",
     stable: "Объём в истории не менялся",
     buyOrders: "Заявки на покупку",
     sellOrders: "Заявки на продажу",
@@ -34,6 +37,9 @@ export const mapCopy = {
     ...copy.en,
     missingBar: "Not enough data for the last closed candle",
     shallow: "Insufficient depth for Z-score",
+    observed: "Partial data",
+    observedHint: "Hatching shows changes in visible volume only, compared with other partial observations since the last book sync. Changes in coverage can affect the result.",
+    observedShort: "Visible orders only",
     stable: "No volume variation in history",
     buyOrders: "Buy orders",
     sellOrders: "Sell orders",
@@ -79,12 +85,13 @@ export function zoneSummary(zone: MapZone, locale: Locale) {
   const high = Math.max(zone.inner, zone.outer);
   const buy = zone.band < BANDS.length;
   const magnitude = fmt.price.format(Math.abs(zone.z));
-  const exact = zone.volume == null ? null : fmt.volume.format(zone.volume);
+  const prefix = zone.observed ? "≈" : "";
+  const exact = zone.volume == null ? null : prefix + fmt.volume.format(zone.volume);
   return {
     side: buy ? l.buySide : l.sellSide,
     orders: buy ? l.buyOrders : l.sellOrders,
     range: `${fmt.price.format(low)} – ${fmt.price.format(high)}`,
-    compact: zone.volume != null && zone.volume >= 1000 ? fmt.compact.format(zone.volume) : exact,
+    compact: zone.volume != null && zone.volume >= 1000 ? prefix + fmt.compact.format(zone.volume) : exact,
     exact,
     score: `${zone.z < 0 ? "−" : "+"}${magnitude}σ`,
     explanation: l.deviation(magnitude, zone.z > 0),

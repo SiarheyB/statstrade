@@ -34,7 +34,31 @@ const data = {levels:[level],binSize:1,poc:level.price,vah:3554.75,val:3553.75,t
   valueAreaVolume:825.32,valueAreaPct:1,pocVolume:825.32};
 
 describe("chart details", () => {
-  it("pins the latest candle or the inspected profile and restores live values after Escape", () => {
+  it("hides the entire readout on gaps and outside the chart, keeping the market and cursor time", () => {
+    const ref = createRef<ChartReadout>();
+    const last = {t:60_000, o:3500, h:3510, l:3480, c:3495};
+    render(<ChartHeader ref={ref} last={last} symbol="BTCUSDT" interval="5m" base="BTC"
+      showProfile={false} onLeave={vi.fn()} fullscreen={null}>
+      {time => <span>{time} Binance</span>}
+    </ChartHeader>);
+    const header = screen.getByRole("group");
+    function noQuotes() {
+      expect(header.querySelector("small")).toBeNull();
+      expect(header).not.toHaveTextContent(/—|−5,00|%/);
+      expect(header).toHaveTextContent("Binance");
+    }
+    noQuotes();
+    act(() => ref.current?.update({time:last.t, price:last.c, candle:last}));
+    expect(header).toHaveTextContent(/O\s*3 500,00.*C\s*3 495,00.*−5,00/);
+    act(() => ref.current?.update({time:600_000, price:3510}));
+    noQuotes();
+    expect(header).toHaveTextContent("00:10");
+    act(() => ref.current?.update({time:last.t, price:last.c, candle:last}));
+    act(() => ref.current?.update());
+    noQuotes();
+  });
+
+  it("pins the latest candle or the inspected profile and clears quotes on Escape", () => {
     const ref = createRef<ChartReadout>();
     const last = {t:60_000, o:3500, h:3510, l:3480, c:3495};
     render(<ChartHeader ref={ref} last={last} symbol="XAU/USD" interval="5m"
@@ -43,21 +67,24 @@ describe("chart details", () => {
     const pin = () => fireEvent.click(screen.getByRole("button", {name:"Закрепить данные"}));
     pin();
     expect(ref.current?.anchor).toMatchObject({time:last.t, price:last.c});
+    expect(header).toHaveTextContent(/C\s*3 495,00.*−5,00/);
     fireEvent.keyDown(window, {key:"Escape"});
     act(() => ref.current?.update({time:0, price:3554.25, profile:level}));
-    expect(header).toHaveTextContent(/O\s*—.*Профиль.*825,32.*POC.*VA/);
+    expect(header).toHaveTextContent(/Профиль.*825,32.*POC.*VA/);
+    expect(header).not.toHaveTextContent("—");
     pin();
     act(() => ref.current?.update());
     expect(header).toHaveTextContent(/Профиль.*Закреплено/);
     fireEvent.keyDown(window, {key:"Escape"});
-    expect(header).toHaveTextContent(/C\s*3 495,00.*−5,00/);
-    expect(header).not.toHaveTextContent("Профиль");
+    expect(header).not.toHaveTextContent(/3 495,00|Профиль/);
   });
 
   it("keeps the third decimal for yen quotes and does not round a move to zero", () => {
     const last = {t:0, o:157.024, h:157.031, l:157.02, c:157.027};
-    render(<ChartHeader ref={null} last={last} symbol="USD/JPY" interval="5m"
+    const ref = createRef<ChartReadout>();
+    render(<ChartHeader ref={ref} last={last} symbol="USD/JPY" interval="5m"
       showProfile={false} onLeave={vi.fn()} fullscreen={null}/>);
+    act(() => ref.current?.update({time:last.t, price:last.c, candle:last}));
     expect(screen.getByRole("group")).toHaveTextContent(/157,024.*157,031.*157,020.*157,027.*\+0,003.*\+0,002%/);
   });
 

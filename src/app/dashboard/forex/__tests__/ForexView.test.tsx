@@ -187,7 +187,7 @@ describe('ForexView', () => {
     expect(header).toHaveTextContent('1,10100');
     fireEvent.keyDown(window,{key:'Escape'});
     expect(header).not.toHaveTextContent('Цена курсора');
-    expect(header).toHaveTextContent(/C\s*1,10000/);
+    expect(header.querySelector("small")).toBeNull();
     fireEvent.keyDown(canvas,{key:'ArrowLeft'});
     expect(header).toHaveTextContent(/C\s*1,10100/);
     fireEvent.keyDown(canvas,{key:'Enter'});
