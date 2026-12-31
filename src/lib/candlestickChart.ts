@@ -361,6 +361,19 @@ export function drawTimeGrid(
   ctx.textAlign = "left";
 }
 
+/** Sorted bars occupy [open, open + step), even next to a market closure. */
+export function candleAtTime(candles: Candle[], ms: number, stepMs: number): Candle | undefined {
+  let lo = 0;
+  let hi = candles.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (candles[mid].t <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  const bar = candles[lo - 1];
+  return bar && ms < bar.t + stepMs ? bar : undefined;
+}
+
 /** Candle wicks + bodies. */
 export function drawCandlesticks(
   ctx: CanvasRenderingContext2D,
@@ -385,17 +398,19 @@ export function drawCandlesticks(
     stepMs?: number;
   } = {},
 ) {
-  if (candles.length < 2) return;
+  if (candles.length < 2 || plotW <= 0 || xspan <= 0) return;
   const stepMs = opts.stepMs ?? candles[1].t - candles[0].t;
   const clusters = !!opts.clusters;
   const colW = opts.colW ?? 0;
   const bodyRatio = opts.bodyRatio ?? 0.7;
+  const slotW = (stepMs / xspan) * plotW;
+  // При сильном сжатии даже минимум в 1 CSS-пиксель перекрывает соседний бар.
   const wickW = clusters
-    ? Math.min(3, Math.max(1, (stepMs / xspan) * plotW * 0.05))
-    : 1;
+    ? Math.min(3, Math.max(1, slotW * 0.05))
+    : Math.min(1, slotW * 0.75);
   const cw = clusters
     ? wickW * 3
-    : Math.max(1, opts.bodyWidth ?? (stepMs / xspan) * plotW * bodyRatio);
+    : Math.max(wickW, opts.bodyWidth ?? slotW * bodyRatio);
   ctx.lineWidth = wickW;
   for (const k of candles) {
     const x = sx(k.t + stepMs / 2);
@@ -679,8 +694,8 @@ export function computeInitialView(
   to: number,
   visibleCount: number,
   axis: TimeAxis = LINEAR_TIME_AXIS,
+  step = candles.length > 1 ? candles[1].t - candles[0].t : (to - from) / 40 || 60000,
 ) {
-  const step = candles.length > 1 ? candles[1].t - candles[0].t : (to - from) / 40 || 60000;
   // Правый край — «сейчас», но не дальше нескольких шагов за последней свечой:
   // ось времени схлопывает пропуски только МЕЖДУ свечами, а хвост от последней
   // свечи до текущего момента остаётся. В выходные (рынок закрыт с пятницы)

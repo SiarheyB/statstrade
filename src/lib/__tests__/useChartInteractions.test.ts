@@ -62,6 +62,12 @@ describe("snapToCandle", () => {
     expect(r.t).toBe(1000);
     expect(r.price).toBe(110);
   });
+
+  it("snaps to the displayed candle centre after a trading break, not a neighbouring bar", () => {
+    const bars = [candles[0], { ...candles[1], t: 180000 }, { ...candles[2], t: 240000 }];
+    expect(snapToCandle(211000, 114, bars, true, 60000)).toEqual({ t: 210000, price: 115 });
+    expect(snapToCandle(110000, 114, bars, true, 60000)).toEqual({ t: 110000, price: 114 });
+  });
 });
 
 function makeOpts(overrides: Partial<ChartInteractionsOptions> = {}): ChartInteractionsOptions {

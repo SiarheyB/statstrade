@@ -91,6 +91,22 @@ describe("GET /api/forex", () => {
     expect(intervals.every((i) => i === "1h")).toBe(true);
   });
 
+  it("starts the 12h query at a full bucket so history cannot split the first bar", async () => {
+    const now = Date.UTC(2026, 11, 30, 17, 15);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const res = await GET(new Request(`${base}?symbol=DOLLAR.IDX/USD&range=12h`));
+      const { from, to } = await res.json();
+      expect(to).toBe(now);
+      expect(from % (12 * 3600_000)).toBe(0);
+      expect(mockPrisma.fxCandle.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ t: { gte: new Date(from), lte: new Date(to) } }),
+      }));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("returns 500 when prisma throws", async () => {
     mockPrisma.fxCandle.findMany.mockRejectedValue(new Error("db down"));
     const res = await GET(new Request(`${base}?symbol=EUR/USD&range=1h`));

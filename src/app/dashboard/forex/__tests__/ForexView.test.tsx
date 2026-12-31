@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import ForexView from '@/app/dashboard/forex/ForexView';
+import { computePlotLayout } from '@/lib/candlestickChart';
 import { pickOption } from '@/test/selectHelpers';
 
 // Stable references: ForexView feeds `t` into several useCallback/useEffect
@@ -136,6 +137,66 @@ describe('ForexView', () => {
   it('renders without crashing once data is loaded', async () => {
     await renderPage();
     expect(document.querySelectorAll('canvas').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each([
+    ['1m', 1], ['5m', 5], ['15m', 15], ['1h', 60],
+    ['4h', 240], ['12h', 720], ['1d', 1440], ['1w', 10080],
+  ] as const)('keeps DOLLAR.IDX/USD %s candles apart when the first two bars span a break', async (range, minutes) => {
+    const symbol = 'DOLLAR.IDX/USD';
+    const step = minutes * 60_000;
+    const from = Date.UTC(2026, 0, 9); // Friday → Monday on 1d
+    const candles = makeCandles(36, step, 106).map((c, i) => ({
+      ...c, t: new Date(from + (i ? i + 2 : 0) * step).toISOString(),
+    }));
+    const to = tms(candles.at(-1)!.t) + step;
+    localStorage.setItem('forex.settings', JSON.stringify({ symbol, range, showDivergence: false }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.startsWith('/api/forex/meta')) return Response.json({ pairs: [{ symbol }] });
+      if (url.startsWith('/api/forex?')) return Response.json({
+        ...MAIN_DATA, symbol, range, from, to, candles, ba: null, delta: null, cvd: null,
+      });
+      if (url.startsWith('/api/forex/drawings')) return Response.json({ drawings: [] });
+      return routerFetch(url);
+    }));
+    const canvas = await renderPage();
+    const ctx = canvas.getContext('2d')!;
+    Object.defineProperty(canvas, 'getContext', { value: () => ctx, configurable: true });
+    for (const width of [1206, 254, 900]) {
+      stubCanvasRect(canvas, width);
+      vi.mocked(ctx.fillRect).mockClear();
+      fireEvent(window, new Event('resize'));
+      const { plotX, plotW } = computePlotLayout(width, 500);
+      const bodies = vi.mocked(ctx.fillRect).mock.calls.filter(([x]) => x >= plotX && x < plotX + plotW);
+      expect(bodies).toHaveLength(candles.length);
+      const pitch = plotW / candles.length;
+      for (const [i, [x, , w]] of bodies.entries()) {
+        expect(w).toBeLessThan(pitch);
+        expect(x + w / 2).toBeCloseTo(plotX + (i + 0.5) * pitch);
+        if (i) expect(bodies[i - 1][0] + bodies[i - 1][2]).toBeLessThan(x);
+      }
+    }
+  });
+
+  it('requests older history strictly before the first displayed 12h candle', async () => {
+    const step = 12 * 3600_000;
+    const first = Date.UTC(2026, 0, 9);
+    const candles = makeCandles(36, step).map((c, i) => ({
+      ...c, t: new Date(first + i * step).toISOString(),
+    }));
+    localStorage.setItem('forex.settings', JSON.stringify({ range: '12h' }));
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.startsWith('/api/forex?')) return Response.json({
+        ...MAIN_DATA, range: '12h', from: first + 3600_000, to: first + candles.length * step, candles,
+      });
+      if (url.startsWith('/api/forex/history?')) return Response.json({ candles: [], hasMore: false });
+      return routerFetch(url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const canvas = await renderPage();
+    await act(async () => { fireEvent.wheel(canvas, { deltaY: 100, clientX: 120, clientY: 100 }); });
+    const request = fetchMock.mock.calls.find(([url]) => url.startsWith('/api/forex/history?'));
+    expect(request?.[0]).toContain(`before=${first}`);
   });
 
   it('symbol/range selector changes trigger refetch', async () => {

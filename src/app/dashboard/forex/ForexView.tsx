@@ -25,6 +25,7 @@ import {
   drawPriceGrid,
   drawTimeGrid,
   drawCandlesticks,
+  candleAtTime,
   drawCrosshair,
   drawLastPriceTag,
   drawPriceCrosshairTag,
@@ -50,6 +51,7 @@ import { drawSessionBoxes } from "@/lib/sessionOverlay";
 import { sessionWindows, TRADING_SESSIONS, type SessionId } from "@/lib/tradingSessions";
 import { readChartPrefs, writeChartPrefs, prefString } from "@/lib/chartPrefs";
 import { appendOlderHistory } from "@/lib/chartHistory";
+import { FOREX_TF_MS } from "@/lib/forexTimeframes";
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
@@ -72,7 +74,7 @@ type FxResp = {
 /** Свеча графика + объём: нужен профилю объёма по видимому окну. */
 type FxCandle = Candle & { v: number };
 
-const RANGES = ["1m", "5m", "15m", "1h", "4h", "12h", "1d", "1w"] as const;
+const RANGES = Object.keys(FOREX_TF_MS);
 /** Ключ настроек панели графика в localStorage (см. lib/chartPrefs.ts). */
 const PREFS_KEY = "forex.settings";
 const VISIBLE_CANDLES: Record<string, number> = { "1m": 480, "5m": 480, "15m": 440, "1h": 400, "4h": 360, "12h": 320, "1d": 300, "1w": 52 };
@@ -93,6 +95,9 @@ export default function ForexView() {
   const [symbol, setSymbol] = useState("EUR/USD");
   const [range, setRange] = useState("1h");
   const [data, setData] = useState<FxResp | null>(null);
+  // Пока загружается новый интервал, на экране остаются предыдущие свечи.
+  const chartRange = data?.range ?? range;
+  const candleStep = FOREX_TF_MS[chartRange];
   const [loading, setLoading] = useState(true);
   const [pairs, setPairs] = useState<string[]>([]);
 
@@ -204,6 +209,8 @@ export default function ForexView() {
   // паттерн, что и на /dashboard/orderflow). historyRef — старые свечи,
   // догруженные через /api/forex/history, всегда старше tailCandles[0].t.
   const historyRef = useRef<FxCandle[]>([]);
+  const lastResetKeyRef = useRef("");
+  const chartKey = data ? `${data.symbol}|${data.range}` : "";
   const hasMoreHistoryRef = useRef(true);
   const loadingHistoryRef = useRef(false);
   const [historyVersion, setHistoryVersion] = useState(0);
@@ -214,11 +221,11 @@ export default function ForexView() {
     // прокрутке влево и держать её в state — это ре-рендер всего графика на
     // каждую пачку. Перерисовку заказывает historyVersion ниже.
     // eslint-disable-next-line react-hooks/refs -- history is intentionally out of state
-    () => (historyRef.current.length ? [...historyRef.current, ...tailCandles] : tailCandles),
+    () => (lastResetKeyRef.current === chartKey && historyRef.current.length ? [...historyRef.current, ...tailCandles] : tailCandles),
     // historyVersion — не читается напрямую, нужен как повод пересчитать
     // при догрузке истории (historyRef мутируется в ref, без ре-рендера).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tailCandles, historyVersion],
+    [tailCandles, chartKey, historyVersion],
   );
 
   // Ось времени со сжатием выходных: форекс не торгуется с вечера пятницы до
@@ -229,29 +236,31 @@ export default function ForexView() {
   // заново на каждый кадр пана/зума незачем, а держать в useMemo нельзя —
   // candles сами выведены из historyRef, и обращение к ним в теле рендера
   // ловит react-hooks/refs.
-  const axisCacheRef = useRef<{ candles: FxCandle[]; axis: TimeAxis } | null>(null);
+  const axisCacheRef = useRef<{ candles: FxCandle[]; step: number; axis: TimeAxis } | null>(null);
   const getTimeAxis = useCallback((): TimeAxis => {
     const cached = axisCacheRef.current;
-    if (cached && cached.candles === candles) return cached.axis;
-    const step = candles.length > 1 ? candles[1].t - candles[0].t : 0;
-    const axis = buildTimeAxis(candles, step);
-    axisCacheRef.current = { candles, axis };
+    if (cached && cached.candles === candles && cached.step === candleStep) return cached.axis;
+    const axis = buildTimeAxis(candles, candleStep);
+    axisCacheRef.current = { candles, step: candleStep, axis };
     return axis;
-  }, [candles]);
+  }, [candles, candleStep]);
 
   const loadMoreHistory = useCallback(async () => {
     if (loadingHistoryRef.current || !hasMoreHistoryRef.current || !data) return;
-    const before = historyRef.current.length ? historyRef.current[0].t : data.from;
+    if (data.symbol !== symbol || data.range !== range) return;
+    const before = historyRef.current[0]?.t ?? tailCandles[0]?.t ?? data.from;
     loadingHistoryRef.current = true;
     setLoadingHistory(true);
     try {
       const p = new URLSearchParams({ symbol, range, before: String(before), limit: "500" });
       const res = await fetch(`/api/forex/history?${p}`);
+      if (chartKey !== lastResetKeyRef.current) return;
       if (!res.ok) { hasMoreHistoryRef.current = false; return; }
       const d = await res.json() as {
         candles: { t: string; o: number; h: number; l: number; c: number; v?: number }[];
         hasMore: boolean;
       };
+      if (chartKey !== lastResetKeyRef.current) return;
       const newCandles = (d.candles ?? []).map((c) => ({ t: parseTime(c.t), o: c.o, h: c.h, l: c.l, c: c.c, v: c.v ?? 0 }));
       if (newCandles.length === 0) { hasMoreHistoryRef.current = false; return; }
       // Обрезка — в lib/chartHistory.ts. Прежняя оставляла ХВОСТ массива, то
@@ -268,7 +277,7 @@ export default function ForexView() {
       loadingHistoryRef.current = false;
       setLoadingHistory(false);
     }
-  }, [data, symbol, range]);
+  }, [data, symbol, range, chartKey, tailCandles]);
 
   // ─── Load pairs ───────────────────────────────────────────────────────
 
@@ -387,6 +396,7 @@ export default function ForexView() {
   } = useChartInteractions({
     canvasRef: candleCanvasRef,
     getCandles: () => candles,
+    candleStepMs: candleStep,
     getTimeAxis,
     getDrawings: () => drawings,
     showDrawings,
@@ -662,11 +672,10 @@ function inferBinSize(levels: { price: number }[]): number {
       if (k.l < fYMin) fYMin = k.l;
       if (k.h > fYMax) fYMax = k.h;
     }
-    const candleStep = candles.length > 1 ? candles[1].t - candles[0].t : (fullT1 - fullT0) / 40 || 60000;
     boundsRef.current = { t0: fullT0, t1: fullT1, y0: fYMin, y1: fYMax, step: candleStep };
     if (!viewRef.current) {
-      const visible = VISIBLE_CANDLES[range] ?? DEFAULT_VISIBLE;
-      viewRef.current = computeInitialView(candles, fullT0, fullT1, visible, timeAxis);
+      const visible = VISIBLE_CANDLES[chartRange] ?? DEFAULT_VISIBLE;
+      viewRef.current = computeInitialView(candles, fullT0, fullT1, visible, timeAxis, candleStep);
     }
     const v = viewRef.current;
     const { t0, t1, y0: yMin, y1: yMax } = v;
@@ -696,7 +705,7 @@ function inferBinSize(levels: { price: number }[]): number {
     if (showVpOverlay) {
       drawVolumeProfileOverlay(ctx, sy, plotX, plotW, plotH, profileFromCandles(candles, t0, t1));
     }
-    drawCandlesticks(ctx, candles, sx, sy, plotX, plotW, xspan, { bodyRatio: 0.4 });
+    drawCandlesticks(ctx, candles, sx, sy, plotX, plotW, xspan, { bodyRatio: 0.4, stepMs: candleStep });
     if (!hasMoreHistoryRef.current && candles.length) {
       drawHistoryStartBoundary(ctx, sx(candles[0].t), layout, t("fx.historyStart"));
     }
@@ -798,8 +807,7 @@ function inferBinSize(levels: { price: number }[]): number {
       const priceH = yMin + (1 - cy / plotH) * yspan;
       drawPriceCrosshairTag(ctx, priceH, cy, layout);
 
-      const stepMs = candles.length > 1 ? candles[1].t - candles[0].t : 0;
-      const cndl = stepMs ? candles.find((k) => ms >= k.t && ms < k.t + stepMs) : undefined;
+      const cndl = candleAtTime(candles, ms, candleStep);
       // Тот же формат, что у карты ордеров и карты ликвидаций (день недели,
       // число, месяц, год, время) — раньше здесь была своя урезанная сборка
       // без года, из-за неё в подсказке было "02.09 18:00" вместо "ср, 2
@@ -817,7 +825,7 @@ function inferBinSize(levels: { price: number }[]): number {
         drawTooltipBox(ctx, lines, cx, cy, layout);
       }
     }
-  }, [data, candles, getTimeAxis, range, timezone, locale, t, symbol, showVpOverlay, sessionIds, showDrawings, drawings, selectedDrawingId, activeTool, drawingPoints, magnet, boundsRef, viewRef, layoutRef, hoverRef, snappedRef, drawingDragRef, drawingResizeRef, divSignals, showDivergence]);
+  }, [data, candles, getTimeAxis, chartRange, candleStep, timezone, locale, t, symbol, showVpOverlay, sessionIds, showDrawings, drawings, selectedDrawingId, activeTool, drawingPoints, magnet, boundsRef, viewRef, layoutRef, hoverRef, snappedRef, drawingDragRef, drawingResizeRef, divSignals, showDivergence]);
 
   // ─── Draw delta/CVD — same renderer as /dashboard/orderflow ──────────
 
@@ -909,18 +917,15 @@ function inferBinSize(levels: { price: number }[]): number {
   // рисуется вообще без view (пусто) до следующего пересчёта. Сбрасываем и
   // форсируем перерисовку здесь — в эффекте, который гарантированно видит
   // уже применённые свежие `candles` (не нужен двойной клик, чтобы починить).
-  const lastResetKeyRef = useRef<string>("");
   useEffect(() => {
-    if (!data) return;
-    const key = `${data.symbol}|${data.range}`;
-    if (key === lastResetKeyRef.current) return;
-    lastResetKeyRef.current = key;
+    if (!chartKey || chartKey === lastResetKeyRef.current) return;
+    lastResetKeyRef.current = chartKey;
     viewRef.current = null;
     historyRef.current = [];
     hasMoreHistoryRef.current = true;
     setHistoryVersion((v) => v + 1);
     redrawAllRef.current();
-  }, [data, viewRef, redrawAllRef]);
+  }, [chartKey, viewRef, redrawAllRef]);
 
   // ─── Render ──────────────────────────────────────────────────────────
 

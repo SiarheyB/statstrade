@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { findDrawingAt } from "@/components/DrawingOverlay";
 import type { DrawingRow, DrawingToolType, DrawingPoint } from "@/lib/drawings";
-import { LINEAR_TIME_AXIS, makeTimeProjection, type Candle, type TimeAxis } from "@/lib/candlestickChart";
+import { candleAtTime, LINEAR_TIME_AXIS, makeTimeProjection, type Candle, type TimeAxis } from "@/lib/candlestickChart";
 
 export type ChartView = { t0: number; t1: number; y0: number; y1: number };
 export type ChartBounds = { t0: number; t1: number; y0: number; y1: number; step: number };
@@ -72,28 +72,37 @@ export function snapToCandle(
   price: number,
   candles: Candle[],
   magnet: boolean,
+  stepMs?: number,
 ): { t: number; price: number } {
   if (!magnet || !candles.length) return { t, price };
-  let nearest = candles[0];
-  let minDist = Math.abs(t - candles[0].t);
-  for (const c of candles) {
-    const d = Math.abs(t - c.t);
-    if (d < minDist) { minDist = d; nearest = c; }
+  let nearest: Candle;
+  if (stepMs !== undefined) {
+    const bar = candleAtTime(candles, t, stepMs);
+    if (!bar) return { t, price };
+    nearest = bar;
+  } else {
+    nearest = candles[0];
+    let minDist = Math.abs(t - nearest.t);
+    for (const c of candles) {
+      const d = Math.abs(t - c.t);
+      if (d < minDist) { minDist = d; nearest = c; }
+    }
+    const step = candles.length > 1 ? candles[1].t - candles[0].t : 60000;
+    if (minDist >= step * 0.5) return { t, price };
   }
-  const step = candles.length > 1 ? candles[1].t - candles[0].t : 60000;
-  const snapTimeThreshold = step * 0.5;
-  if (minDist >= snapTimeThreshold) return { t, price };
   const range = nearest.h - nearest.l || 1;
   const snapPriceThreshold = range * 0.6;
   const distHigh = Math.abs(price - nearest.h);
   const distLow = Math.abs(price - nearest.l);
   const snappedPrice = distHigh < snapPriceThreshold ? nearest.h : distLow < snapPriceThreshold ? nearest.l : price;
-  return { t: nearest.t, price: snappedPrice };
+  return { t: nearest.t + (stepMs ?? 0) / 2, price: snappedPrice };
 }
 
 export interface ChartInteractionsOptions {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   getCandles: () => Candle[];
+  /** Для рядов с перерывами привязываемся к центру бара заданного интервала. */
+  candleStepMs?: number;
   getDrawings: () => DrawingRow[];
   showDrawings: boolean;
   magnet: boolean;
@@ -269,7 +278,7 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
         const yspan = v.y1 - v.y0 || 1;
         const t = projOf(v, lay).invX(mx);
         const price = v.y1 - (my / lay.plotH) * yspan;
-        snappedRef.current = snapToCandle(t, price, candles, magnet);
+        snappedRef.current = snapToCandle(t, price, candles, magnet, o.candleStepMs);
       } else {
         snappedRef.current = null;
       }
@@ -295,7 +304,7 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
             // боковая ручка утаскивала бы цену на high/low ближайшей свечи,
             // хотя цена при растяжении по времени меняться не должна.
             if (magnet && candles.length) {
-              const snapped = snapToCandle(tChart, priceChart, candles, true);
+              const snapped = snapToCandle(tChart, priceChart, candles, true, o.candleStepMs);
               snappedRef.current = {
                 t: movesT ? snapped.t : tChart,
                 price: movesP ? snapped.price : priceChart,
@@ -335,7 +344,7 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
             const anchor = drag.originalPoints[0];
             const endT = anchor.t + dx;
             const endPrice = anchor.price - dy;
-            const snapped = snapToCandle(endT, endPrice, candles, true);
+            const snapped = snapToCandle(endT, endPrice, candles, true, o.candleStepMs);
             const snappedDx = snapped.t - anchor.t;
             const snappedDy = anchor.price - snapped.price;
             snappedRef.current = snapped;
@@ -452,7 +461,7 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
       const t = projOf(v, lay).invX(mx);
       const price = v.y1 - (my / lay.plotH) * yspan;
       const candles = o.getCandles();
-      const snapped = snapToCandle(t, price, candles, o.magnet);
+      const snapped = snapToCandle(t, price, candles, o.magnet, o.candleStepMs);
 
       if (o.activeTool === "horizontal_line" || o.activeTool === "horizontal_ray") {
         o.saveDrawing(o.activeTool, [{ t: Math.round(snapped.t), price: snapped.price }]);

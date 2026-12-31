@@ -146,6 +146,15 @@ describe("pure helpers", () => {
     expect(view.y1).toBeGreaterThan(3);
   });
 
+  it("counts trading bars even when history begins with a weekend", () => {
+    const day = 86_400_000;
+    const bars = [0, 3, 4, 5, 6, 7].map(d => ({ t: d * day, o: 1, h: 2, l: 0.5, c: 1.5 }));
+    const axis = buildTimeAxis(bars, day);
+    const view = computeInitialView(bars, 0, 8 * day, 3, axis, day);
+    expect(view.t0).toBe(5 * day);
+    expect(view.t1).toBe(8 * day);
+  });
+
   it("computeInitialView falls back to full candle range when window is empty", () => {
     const candles: Candle[] = [{ t: 1_000_000, o: 1, h: 2, l: 0.5, c: 1.5 }];
     const view = computeInitialView(candles, 0, 10, 40);
@@ -320,6 +329,18 @@ describe("canvas drawing functions", () => {
   it("drawCandlesticks does nothing for fewer than 2 candles", () => {
     drawCandlesticks(ctx, [{ t: 0, o: 1, h: 2, l: 0.5, c: 1.5 }], (t) => t, (p) => p, 0, 100, 100);
     expect(ctx.fillRect).not.toHaveBeenCalled();
+  });
+
+  it("keeps bodies and wicks inside their slots even below one CSS pixel per candle", () => {
+    const bars = Array.from({ length: 480 }, (_, i) => ({ t: i * 60_000, o: 1, h: 2, l: 0.5, c: 1.5 }));
+    const { sx, cspan } = makeTimeProjection(LINEAR_TIME_AXIS, 0, 480 * 60_000, 0, 200);
+    let wick = 0;
+    vi.mocked(ctx.stroke).mockImplementation(() => { wick = ctx.lineWidth; });
+    drawCandlesticks(ctx, bars, sx, p => p, 0, 200, cspan, { stepMs: 60_000, bodyRatio: 0.4 });
+    const bodies = vi.mocked(ctx.fillRect).mock.calls;
+    expect(bodies).toHaveLength(480);
+    expect(wick).toBeLessThan(200 / 480);
+    expect(bodies[0][0] + bodies[0][2]).toBeLessThan(bodies[1][0]);
   });
 
   it("drawCandlesticks draws a bullish (up) candle in up color", () => {

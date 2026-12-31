@@ -2,25 +2,13 @@ import { NextResponse } from "next/server";
 import { getAuthUser, unauthorized, badRequest, serverError } from "@/lib/api";
 import { forexAccessError } from "@/lib/forexAccess";
 import { normalizeFxSymbol } from "@/lib/forexSymbol";
+import { FOREX_TF_MS as TF_MS } from "@/lib/forexTimeframes";
 import { prisma } from "@/lib/db";
 import { isTimezone, normalizeTimezone } from "@/lib/timezone";
 import { candleActivity } from "@/lib/forexActivity";
 import { createRouteCache } from "@/lib/routeCache";
 
 export const maxDuration = 30;
-
-// Таймфреймы (совпадают с collector/forex/index.mjs)
-// 12h не поддерживается Twelve Data — агрегируем из 1h.
-const TF_MS: Record<string, number> = {
-  "1m": 60_000,
-  "5m": 5 * 60_000,
-  "15m": 15 * 60_000,
-  "1h": 60 * 60_000,
-  "4h": 4 * 60 * 60_000,
-  "12h": 12 * 60 * 60_000,
-  "1d": 24 * 60 * 60_000,
-  "1w": 7 * 24 * 60 * 60_000,
-};
 
 // Сколько свечей таймфрейма показываем в окне.
 // Должно быть >= VISIBLE_CANDLES на фронте (src/app/dashboard/forex/page.tsx) —
@@ -206,8 +194,12 @@ export async function GET(req: Request) {
     const data = await cache.fetch(key, async () => {
       let toMs = Date.now();
       const windowMs = tf * (CANDLES_IN_WINDOW[range] ?? DEFAULT_CANDLES);
-      let fromMs = toMs - windowMs;
       const sourceInterval = AGGREGATE_FROM[range] ?? range;
+      // Захватываем все часы первой 12h-свечи, чтобы граница с историей
+      // не делила её на два бара с одинаковым временем открытия.
+      const windowStart = (end: number) =>
+        (sourceInterval === range ? end : Math.floor(end / tf) * tf) - windowMs;
+      let fromMs = windowStart(toMs);
       // Один запрос на все три ряда: свечи, B/A и дельта считаются из одних и
       // тех же строк, просто по-разному.
       let rows = await loadRows(symbol, sourceInterval, fromMs, toMs);
@@ -222,7 +214,7 @@ export async function GET(req: Request) {
         });
         if (last) {
           toMs = last.t.getTime() + tf;
-          fromMs = toMs - windowMs;
+          fromMs = windowStart(toMs);
           rows = await loadRows(symbol, sourceInterval, fromMs, toMs);
         }
       }
