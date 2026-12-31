@@ -35,14 +35,16 @@ export async function readDepth(
   return db.$queryRaw<Reading[]>`
     WITH depth AS (
       SELECT exchange, ${group} AS t, count(*)::int AS samples,MAX(bucket) AS latest,
-        MAX("bidDepthBps") FILTER (WHERE bucket=${new Date(minute)}) AS "bidDepthBps",
-        MAX("askDepthBps") FILTER (WHERE bucket=${new Date(minute)}) AS "askDepthBps",
+        -- During rollout the coverage columns may not exist yet. Missing keys yield NULL.
+        -- FILTER runs before to_jsonb, so only the last minute per venue is converted.
+        MAX((to_jsonb(dm)->>'bidDepthBps')::smallint) FILTER (WHERE bucket=${new Date(minute)}) AS "bidDepthBps",
+        MAX((to_jsonb(dm)->>'askDepthBps')::smallint) FILTER (WHERE bucket=${new Date(minute)}) AS "askDepthBps",
         CASE WHEN MIN(epoch)=MAX(epoch) THEN MIN(epoch) END AS epoch,
         SUM("tradeCount") AS prints, SUM("tradeDelta")::float8 AS delta,
         bit_and(mask) AS mask, ARRAY[${averages}] AS levels,
         (array_agg(o ORDER BY bucket))[1] AS o, MAX(h) AS h, MIN(l) AS l,
         (array_agg(c ORDER BY bucket DESC))[1] AS c
-      FROM "ObDepthMinute" WHERE ${where} GROUP BY 1,2
+      FROM "ObDepthMinute" dm WHERE ${where} GROUP BY 1,2
     ), tape AS (
       SELECT exchange, ${group} AS t, SUM("buyVol") AS buy, SUM("sellVol") AS sell,
              SUM(trades)::float8 AS trades

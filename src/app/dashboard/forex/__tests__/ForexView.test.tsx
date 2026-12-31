@@ -139,6 +139,60 @@ describe('ForexView', () => {
     expect(document.querySelectorAll('canvas').length).toBeGreaterThanOrEqual(1);
   });
 
+  it('moves precise OHLC to the chart header and keeps only crosshair tags on the canvas', async () => {
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1; });
+    const candles = makeCandles(60, 3600_000);
+    vi.stubGlobal('fetch', vi.fn(async (url:string) => url.startsWith('/api/forex?')
+      ? Response.json({...MAIN_DATA,candles,from:tms(candles[0].t),to:tms(candles[59].t)})
+      : routerFetch(url)));
+    const canvas = await renderPage();
+    const ctx = canvas.getContext('2d')!;
+    Object.defineProperty(canvas, 'getContext', { value: () => ctx, configurable: true });
+    const before = vi.mocked(fetch).mock.calls.length;
+    const {plotX, plotW} = computePlotLayout(900, 500);
+    const first = {clientX:plotX + plotW * .5 / 59, clientY:180};
+    fireEvent.mouseMove(canvas, first);
+    const labels = vi.mocked(ctx.fillText).mock.calls.map(([label]) => label);
+    expect(labels.some(s => /^O .* H |^L .* C /.test(s))).toBe(false);
+    expect(labels).not.toContain('EUR/USD');
+    expect(labels.some(s => s.includes(':'))).toBe(true);
+    const header = screen.getByRole('group', {name:'EUR/USD · 1h'});
+    expect(header).toHaveTextContent(/O\s*1,10000\s*H\s*1,10150\s*L\s*1,09950\s*C\s*1,10100/);
+    expect(header).toHaveTextContent('+0,09%');
+    expect(header).toHaveTextContent('Цена курсора');
+    fireEvent.click(canvas, first);
+    fireEvent.mouseLeave(canvas);
+    expect(header).toHaveTextContent('Закреплено');
+    expect(header).toHaveTextContent('1,10100');
+    fireEvent.keyDown(window,{key:'Escape'});
+    expect(header).not.toHaveTextContent('Цена курсора');
+    expect(header).toHaveTextContent(/C\s*1,10000/);
+    fireEvent.keyDown(canvas,{key:'ArrowLeft'});
+    expect(header).toHaveTextContent(/C\s*1,10100/);
+    fireEvent.keyDown(canvas,{key:'Enter'});
+    expect(header).toHaveTextContent('Закреплено');
+    fireEvent.click(screen.getByRole('button',{name:'Закрыть'}));
+    expect(header).not.toHaveTextContent('Закреплено');
+    expect(fetch).toHaveBeenCalledTimes(before);
+  });
+
+  it('never pins a drag or a drawing click', async () => {
+    const canvas = await renderPage();
+    const point = {clientX:330,clientY:100};
+    await act(async () => {
+      fireEvent.mouseDown(canvas, point);
+      fireEvent.mouseMove(canvas, {...point, clientX:310});
+      fireEvent.mouseUp(canvas, point);
+      fireEvent.click(canvas, point);
+    });
+    expect(screen.queryByText(/Закреплено/)).toBeNull();
+    fireEvent.click(screen.getByTitle('Трендовая'));
+    fireEvent.mouseDown(canvas,point);
+    fireEvent.mouseUp(canvas,point);
+    fireEvent.click(canvas,point);
+    expect(screen.queryByText(/Закреплено/)).toBeNull();
+  });
+
   it.each([
     ['1m', 1], ['5m', 5], ['15m', 15], ['1h', 60],
     ['4h', 240], ['12h', 720], ['1d', 1440], ['1w', 10080],

@@ -28,6 +28,17 @@ import type { FootprintCandle } from "@/lib/orderflow";
 
 /** Сколько ценовых бинов в профиле. */
 const DEFAULT_BINS = 60;
+
+/** Per-chart, one-window cache. Data updates replace the candle array. */
+export function cacheVisibleProfile<T>(build: (bars:T[], from:number, to:number) => VolumeProfile | null) {
+  let last: {bars:T[]; from:number; to:number; profile:VolumeProfile | null} | undefined;
+  return (bars:T[], from:number, to:number) => {
+    if (!last || bars !== last.bars || from !== last.from || to !== last.to) {
+      last = {bars, from, to, profile:build(bars, from, to)};
+    }
+    return last.profile;
+  };
+}
 /** Доля объёма внутри Value Area — стандартные 70%. */
 const VALUE_AREA_PCT = 0.7;
 

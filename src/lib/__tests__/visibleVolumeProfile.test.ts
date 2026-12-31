@@ -1,8 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { profileFromCandles, profileFromFootprint } from "@/lib/visibleVolumeProfile";
+import { cacheVisibleProfile, profileFromCandles, profileFromFootprint } from "@/lib/visibleVolumeProfile";
 import type { FootprintCandle } from "@/lib/orderflow";
 
 const bar = (t: number, l: number, h: number, v: number) => ({ t, l, h, v });
+
+it("reuses the profile while moving the cursor and invalidates on range or candle updates", () => {
+  const candles = [bar(10, 1, 2, 20), bar(15, 2, 3, 10)];
+  const read = cacheVisibleProfile(profileFromCandles);
+  const initial = read(candles, 0, 20);
+  expect(read(candles, 0, 20)).toBe(initial);
+  expect(read(candles, 11, 20)?.totalVolume).toBeCloseTo(10);
+  expect(read(candles, 11, 12)).toBeNull();
+  expect(read([bar(12, 1, 2, 5)], 11, 12)?.totalVolume).toBeCloseTo(5);
+});
 
 describe("profileFromCandles", () => {
   it("возвращает null, когда в окне нет свечей", () => {

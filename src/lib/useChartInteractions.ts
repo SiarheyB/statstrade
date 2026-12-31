@@ -119,7 +119,8 @@ export interface ChartInteractionsOptions {
   setShowDrawingEditor: (v: boolean) => void;
   saveDrawing: (toolType: DrawingToolType, points: DrawingPoint[]) => void;
   updateDrawing: (id: string, points: DrawingPoint[]) => void;
-  redraw: () => void;
+  redraw: (inspectClick?: boolean) => void;
+  clearInspection?: () => void;
   /** true, если в БД может быть ещё более старая история (не упёрлись в реальный край). */
   getHasMoreHistory?: () => boolean;
   /** Запросить дозагрузку более старых свечей — вызывается при приближении
@@ -171,6 +172,7 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
   const hoverRef = useRef<{ mx: number; my: number } | null>(null);
   const snappedRef = useRef<{ t: number; price: number } | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const skipClick = useRef(false);
   const drawingDragRef = useRef<DrawingDragState | null>(null);
   const drawingResizeRef = useRef<DrawingResizeState | null>(null);
   const lastHistoryTriggerRef = useRef(0);
@@ -266,6 +268,7 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
     const my = e.clientY - rect.top;
     hoverRef.current = { mx, my };
     const drag = dragRef.current;
+    if (drag && Math.hypot(mx - drag.mx, my - drag.my) > 3) skipClick.current = true;
     const lay = layoutRef.current;
     const candles = o.getCandles();
     const magnet = o.magnet;
@@ -434,15 +437,18 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
     }
   }, [axisOf, clampToBounds, fitPriceToCandles, maybeTriggerHistory, projOf, scheduleRedraw]);
 
-  const onLeave = useCallback(() => {
-    hoverRef.current = null;
+  const onLeave = useCallback((event?: React.MouseEvent) => {
+    // Keep the inspected candle when moving directly to the pin button.
     dragRef.current = null;
     drawingResizeRef.current = null;
+    if (event?.relatedTarget instanceof Element && event.relatedTarget.closest("[data-chart-header]")) return;
+    hoverRef.current = null;
     scheduleRedraw();
   }, [scheduleRedraw]);
 
   const onDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const o = optsRef.current;
+    skipClick.current = true;
     const rect = e.currentTarget.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -531,6 +537,7 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
       const v2 = viewRef.current;
       const mode2: "pan" | "zoomX" | "zoomY" =
         mx >= lay.plotX + lay.plotW ? "zoomY" : my >= lay.plotH - 8 ? "zoomX" : "pan";
+      skipClick.current = mode2 !== "pan" || !!o.activeTool || !!o.selectedDrawingId;
       dragRef.current = { mx, my, mode: mode2, view: { ...v2 } };
     }
   }, [projOf]);
@@ -559,7 +566,50 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
     dragRef.current = null;
   }, []);
 
+  const onClick = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
+    const o = optsRef.current;
+    const lay = layoutRef.current;
+    if (skipClick.current || o.activeTool || !lay || event.detail > 1) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const mx = event.clientX - rect.left, my = event.clientY - rect.top;
+    if (mx < lay.plotX || mx > lay.plotX + lay.plotW || my < 0 || my > lay.plotH) return;
+    hoverRef.current = { mx, my };
+    o.redraw(true);
+  }, []);
+
+  const onKeyDown = useCallback((event: React.KeyboardEvent<HTMLCanvasElement>) => {
+    const o = optsRef.current;
+    const v = viewRef.current, lay = layoutRef.current;
+    if (!v || !lay || o.activeTool || o.selectedDrawingId || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.key === "Enter" && hoverRef.current) {
+      event.preventDefault();
+      o.redraw(true);
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter"].includes(event.key)) return;
+    const bars = o.getCandles();
+    if (!bars.length) return;
+    event.preventDefault();
+    const { sx, invX } = projOf(v, lay);
+    const step = o.candleStepMs ?? boundsRef.current?.step ?? 60000;
+    const hover = hoverRef.current;
+    const time = hover ? invX(hover.mx) : v.t1;
+    const current = candleAtTime(bars, time, step) ?? bars.findLast(b => b.t <= time) ?? bars[0];
+    const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    const bar = bars[bars.indexOf(current) + offset] ?? current;
+    const mx = Math.max(lay.plotX, Math.min(lay.plotX + lay.plotW, sx(bar.t + step / 2)));
+    const y = !offset && hover ? hover.my : (v.y1 - bar.c) / (v.y1 - v.y0 || 1) * lay.plotH;
+    const dy = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    hoverRef.current = { mx, my: Math.max(0, Math.min(lay.plotH, y + dy * lay.plotH / 32)) };
+    if (event.key === "Enter") o.redraw(true);
+    else {
+      o.clearInspection?.();
+      scheduleRedraw();
+    }
+  }, [projOf, scheduleRedraw]);
+
   const onDouble = useCallback(() => {
+    optsRef.current.clearInspection?.();
     viewRef.current = null;
     optsRef.current.redraw();
   }, []);
@@ -643,6 +693,6 @@ export function useChartInteractions(opts: ChartInteractionsOptions) {
 
   return {
     viewRef, layoutRef, boundsRef, hoverRef, snappedRef, dragRef, drawingDragRef, drawingResizeRef,
-    onMove, onLeave, onDown, onUp, onDouble, zoomTime,
+    onMove, onLeave, onDown, onUp, onDouble, onClick, onKeyDown, zoomTime, scheduleRedraw,
   };
 }

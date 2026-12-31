@@ -372,6 +372,94 @@ describe('OrderflowPage', () => {
     expect(requests('depth?')).toHaveLength(2);
   });
 
+  it('follows the candle with the study values and freezes both panels on click', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({ showLiq:false, depth:{visible:false} }));
+    const canvas = await renderPage();
+    const before = vi.mocked(fetch).mock.calls.length;
+    const values = screen.getByLabelText('Значения индикатора');
+    const header = screen.getByRole('group', {name:'BTCUSDT · 5m'});
+    expect(values).toHaveTextContent(/Δ.*BTC.*CVD.*BTC/);
+    const latest = values.textContent;
+    const point = {clientX:340, clientY:180};
+    fireEvent.mouseMove(canvas, point);
+    await waitFor(() => expect(values.textContent).not.toEqual(latest));
+    expect(header).toHaveTextContent(/\d{2}\.\d{2} · \d{2}:\d{2}/);
+    fireEvent.click(canvas, point);
+    const pinned = values.textContent;
+    fireEvent.mouseMove(canvas, {clientX:570, clientY:200});
+    fireEvent.mouseLeave(canvas);
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(values.textContent).toEqual(pinned);
+    fireEvent.keyDown(window, {key:'Escape'});
+    await waitFor(() => expect(values.textContent).toEqual(latest));
+    const lower = document.querySelectorAll('canvas')[1];
+    fireEvent.mouseMove(lower, point);
+    await waitFor(() => expect(values.textContent).toEqual(pinned));
+    fireEvent.mouseLeave(lower);
+    await waitFor(() => expect(values.textContent).toEqual(latest));
+    expect(fetch).toHaveBeenCalledTimes(before);
+  });
+
+  it('reads the hovered depth band and names the dominant side without substituting zeroes', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({indicator:'imbalance', showLiq:false, depth:{visible:false}}));
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1; });
+    vi.stubGlobal('fetch', vi.fn(async (url:string) => {
+      if (!url.startsWith('/api/orderflow/depth?')) return routerFetch(url);
+      const frame = await (await routerFetch(url)).json();
+      const p = frame.panels[0];
+      p.bars = Array.from({length:12}, (_, i) => ({...p.bars[0], t:CANDLES[i*5].t,
+        levels:[30, ...Array(5).fill(10), null, ...Array(7).fill(10)]}));
+      return Response.json(frame);
+    }));
+    await renderPage();
+    const lower = document.querySelectorAll('canvas')[1];
+    const header = screen.getByRole('group',{name:'BTCUSDT · 5m'});
+    const values = screen.getByLabelText('Значения индикатора');
+    fireEvent.mouseMove(lower, {clientX:340, clientY:475});
+    expect(header).toHaveTextContent(/Дисбаланс.*\+0,500.*Биды/);
+    expect(values).toHaveTextContent(/0–0,1%.*\+50%/);
+    fireEvent.mouseMove(lower, {clientX:340, clientY:18});
+    expect(values).toHaveTextContent(/5–8%.*—/);
+    expect(header).not.toHaveTextContent('+0,500');
+    fireEvent.mouseLeave(lower);
+    expect(header).not.toHaveTextContent('Коэффициент');
+  });
+
+  it('shows the limit price, full base volume and candle in one header, without painting a tooltip', async () => {
+    localStorage.setItem('orderflow.settings', JSON.stringify({ showLiq:true, depth:{visible:false} }));
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1; });
+    const heatmap = makeHeatmap();
+    heatmap.maxVal = 724.86;
+    heatmap.grid.forEach(col => col.fill(724.86));
+    vi.stubGlobal('fetch', vi.fn(async (url:string) => {
+      if (url.startsWith('/api/orderflow?')) return Response.json({...MAIN_DATA,heatmap});
+      return routerFetch(url);
+    }));
+    const canvas = await renderPage();
+    const ctx = canvas.getContext('2d')!;
+    Object.defineProperty(canvas, 'getContext', {value:()=>ctx, configurable:true});
+    const before = vi.mocked(fetch).mock.calls.length;
+    const point = {clientX:770, clientY:180};
+    fireEvent.mouseMove(canvas,point);
+    expect(vi.mocked(ctx.fillText).mock.calls.map(([s]) => s)).not.toContain('of.tipLimitOrder');
+    const header = screen.getByRole('group',{name:'BTCUSDT · 5m'});
+    expect(header).toHaveTextContent(/O\s*[\d,]+\s*H\s*101,50\s*L\s*99,50\s*C/);
+    expect(header).toHaveTextContent('of.tipLimitOrder');
+    expect(header).toHaveTextContent('USDT');
+    expect(header).toHaveTextContent('724,86 BTC');
+    fireEvent.click(canvas,point);
+    fireEvent.mouseLeave(canvas);
+    expect(header).toHaveTextContent('Закреплено');
+    expect(header).toHaveTextContent('724,86 BTC');
+    fireEvent.keyDown(window,{key:'Escape'});
+    expect(header).not.toHaveTextContent('724,86 BTC');
+    expect(header).toHaveTextContent(/C\s*100,00/);
+    fireEvent.click(screen.getByText('of.showLiq'));
+    fireEvent.mouseMove(canvas,point);
+    expect(header).not.toHaveTextContent('of.tipLimitOrder');
+    expect(fetch).toHaveBeenCalledTimes(before);
+  });
+
   async function renderWithZone() {
     localStorage.setItem('orderflow.settings', JSON.stringify({ showLiq:false, depth:{visible:true} }));
     const calls = vi.fn(async (url: string) => {
@@ -407,7 +495,7 @@ describe('OrderflowPage', () => {
     };
     const info = () => screen.queryByRole('status', {name:'Зона Z-score'});
     const inside = { clientX: x + w / 2, clientY: y + h / 2 };
-    const header = screen.getByText('Binance фьючерсы').parentElement!;
+    const header = screen.getByRole('group',{name:'BTCUSDT · 5m'});
     return { canvas, inside, outside: y + h + 5, header, info, move, captions, before, calls };
   }
 
@@ -417,6 +505,7 @@ describe('OrderflowPage', () => {
     move(inside.clientY);
     expect(header).toContainElement(info());
     expect(header).toHaveTextContent('BTCUSDT');
+    expect(header).toHaveTextContent(/O\s*[\d,]+\s*H\s*101,50\s*L\s*99,50\s*C/);
     expect(header).not.toHaveTextContent('Binance фьючерсы');
     expect(info()).toHaveTextContent('На покупку');
     expect(info()).toHaveTextContent('802,4 тыс. USDT');
@@ -648,6 +737,19 @@ describe('OrderflowPage', () => {
       depth:{threshold:4, opacity:36, bands:[false,true,true,true,true,true,true]},
     });
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(count);
+  });
+
+  it('uses the same indicator and data for the compact menu and the wide controls', async () => {
+    await renderPage();
+    const before = vi.mocked(fetch).mock.calls.length;
+    const select = screen.getByLabelText('Индикатор под картой ордеров');
+    expect(select).toHaveValue('cvd');
+    fireEvent.change(select, {target:{value:'volume'}});
+    expect(screen.getByRole('button', {name:'Объём'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.getByLabelText('Значения индикатора')).toHaveTextContent('16 BTC');
+    fireEvent.click(screen.getByRole('button', {name:'Δ / CVD'}));
+    expect(select).toHaveValue('cvd');
+    expect(fetch).toHaveBeenCalledTimes(before);
   });
 
   it('initially collapses parameters on a small screen, then respects an explicit choice', async () => {

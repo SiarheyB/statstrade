@@ -4,6 +4,39 @@ import { readDepth, readProfile, createDepthReader } from "../depthData";
 import { MINUTE, calculatePanel, compactUpdate, type Reading } from "../depth";
 
 const t = Date.UTC(2026, 1, 10, 1);
+
+it("keeps depth and trade delta available across the coverage migration", async () => {
+  await prisma.$transaction(async (tx) => {
+    // Reproduce the schema used by a collector that has not received the coverage migration yet.
+    await tx.$executeRaw`CREATE TEMP TABLE "ObDepthMinute" ON COMMIT DROP AS
+      SELECT symbol,exchange,bucket,levels,mask,epoch,o,h,l,c,"tradeCount","tradeDelta"
+      FROM public."ObDepthMinute" WITH NO DATA`;
+    await tx.$executeRaw`CREATE TEMP TABLE "ObTradeRollup" (LIKE public."ObTradeRollup") ON COMMIT DROP`;
+    await tx.$executeRaw`CREATE TEMP TABLE "ObCandle" (LIKE public."ObCandle") ON COMMIT DROP`;
+    await tx.$executeRaw`INSERT INTO "ObDepthMinute" VALUES
+      ('BTCUSDT','binance-futures','2026-02-10 01:00Z',array_fill(150::real,ARRAY[14]),16383,10,98,102,97,99,4,-2)`;
+    await tx.$executeRaw`INSERT INTO "ObTradeRollup" VALUES
+      ('BTCUSDT','binance-futures','2026-02-10 01:00Z',2,5,4)`;
+    const load = createDepthReader(
+      (symbol, interval, from, minute) => readDepth(symbol, interval, from, minute, tx),
+      async () => [],
+    );
+    const before = await load("BTCUSDT", "5m", t);
+    expect(before.panels[0].coverage).toBeUndefined();
+    expect(before.panels[0].bars.at(-1)).toMatchObject({
+      levels: Array(14).fill(150), mask: 16383, flow: [2, 5, 4], tradeDelta: -2,
+    });
+
+    await tx.$executeRaw`ALTER TABLE pg_temp."ObDepthMinute"
+      ADD COLUMN "bidDepthBps" SMALLINT, ADD COLUMN "askDepthBps" SMALLINT`;
+    await tx.$executeRaw`INSERT INTO "ObDepthMinute" VALUES
+      ('BTCUSDT','binance-futures','2026-02-10 01:01Z',array_fill(250::real,ARRAY[14]),16383,10,99,102,97,101,0,0,18,24)`;
+    const after = await load("BTCUSDT", "5m", t + MINUTE);
+    expect(after.panels[0].coverage).toEqual([18, 24]);
+    expect(after.panels[0].bars.at(-1)?.levels?.[0]).toBe(200);
+  });
+});
+
 it("SQL averages USDT without filling gaps, isolates venues, uses candles, retains delta and signs", async () => {
   await prisma.$transaction(async (tx) => {
     for (const table of ["ObDepthMinute", "ObTradeRollup", "ObFootprintRollup", "ObCandle"])

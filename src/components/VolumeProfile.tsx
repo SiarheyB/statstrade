@@ -1,6 +1,8 @@
 "use client";
 
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
+import styles from "./ChartHeader.module.css";
+import { ProfileValues } from "./ChartHeader";
 import { HelpCircle } from "lucide-react";
 import {
   BarChart,
@@ -44,8 +46,8 @@ const HVN_COLOR = "#16c784"; // зелёный — высокий объём
 const LVN_COLOR = "#3a4354"; // тёмно-серый — низкий объём
 const POC_COLOR = "#3ef2a3"; // зелёный — POC (максимум), в цвет линии POC на графике
 const VA_BG = "rgba(22,199,132,0.06)"; // фон Value Area
-const GRID = "#242b3a";
-const AXIS = "#5c6577";
+const GRID = "var(--color-border)";
+const AXIS = "var(--color-muted)";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -64,28 +66,16 @@ function fmtP(p: number): string {
 
 // ─── Custom Tooltip ───────────────────────────────────────────────────────
 
-function VPTooltip({ active, payload }: { active?: boolean; payload?: { payload: VolumeProfileLevel }[]; label?: string }) {
-  if (!active || !payload || !payload.length) return null;
-  const d = payload[0].payload;
-  const tags: string[] = [];
-  if (d.isPoc) tags.push("POC");
-  if (d.isVa) tags.push("VA");
-  return (
-    <div className="rounded-lg border border-border-strong bg-surface-2 px-3 py-2 text-xs shadow-lg">
-      <div className="text-fg font-medium">{fmtP(d.price)}</div>
-      <div className="text-muted mt-0.5">Volume: {fmtVal(d.volume)}</div>
-      <div className="text-faint mt-0.5">({d.pct.toFixed(1)}% of max)</div>
-      {tags.length > 0 && (
-        <div className="mt-1 flex gap-1">
-          {tags.map((tag) => (
-            <span key={tag} className="rounded bg-accent/20 px-1 py-0.5 text-[10px] text-accent">
-              {tag}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+type Units = { base?: string; symbol?: string };
+
+function VPTooltip({active, payload, base, symbol}: Units & {
+  active?: boolean;
+  payload?: { payload: VolumeProfileLevel }[];
+}) {
+  const { locale } = useI18n();
+  const level = payload?.[0]?.payload;
+  if (!active || !level) return null;
+  return <div className={styles.panelValues}><ProfileValues level={level} locale={locale} base={base} symbol={symbol}/></div>;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────
@@ -94,7 +84,9 @@ function VolumeProfileComponent({
   data,
   loading,
   error,
-}: {
+  base,
+  symbol,
+}: Units & {
   data: VolumeProfile | null;
   loading: boolean;
   error: string | null;
@@ -152,14 +144,15 @@ function VolumeProfileComponent({
     );
   }
 
-  return <VolumeProfileChart data={data} />;
+  return <VolumeProfileChart data={data} base={base} symbol={symbol} />;
 }
 
 export default memo(VolumeProfileComponent);
 
 // ─── Chart (separate component to keep re-renders contained) ──────────────
 
-function VolumeProfileChart({ data }: { data: VolumeProfile }) {
+function VolumeProfileChart({ data, base, symbol }: Units & { data: VolumeProfile }) {
+  const [heading, setHeading] = useState<HTMLDivElement | null>(null);
   const { t } = useI18n();
 
   // Sort levels by price ascending (Y axis).
@@ -187,15 +180,18 @@ function VolumeProfileChart({ data }: { data: VolumeProfile }) {
 
   return (
     <div className="card p-3">
-      <div className="text-xs font-medium text-muted mb-2 inline-flex items-center gap-1.5">
-        {(t("of.volumeProfile") as string) || "Volume Profile"}
-        <span title={(t("of.volumeProfileHint") as string) || undefined} className="inline-flex cursor-help">
-          <HelpCircle size={12} className="text-faint shrink-0" />
+      <header className={styles.panel}>
+        <span className="font-medium inline-flex items-center gap-1.5">
+          {t("of.volumeProfile")}
+          <span title={t("of.volumeProfileHint")} className="inline-flex cursor-help">
+            <HelpCircle size={12} className="text-faint shrink-0" />
+          </span>
         </span>
-      </div>
+        <div ref={setHeading}/>
+      </header>
 
       {/* Value Area labels */}
-      <div className="flex items-center gap-3 mb-2 text-[11px] text-faint tabular-nums">
+      <div className="flex flex-wrap items-center gap-3 mb-2 text-[11px] text-faint tabular-nums">
         <span title={(t("of.vpPocHint") as string) || undefined}>
           POC: <span className="text-accent font-medium">{fmtP(data.poc)}</span>
         </span>
@@ -240,7 +236,8 @@ function VolumeProfileChart({ data }: { data: VolumeProfile }) {
               width={60}
               orientation="right"
             />
-            <Tooltip content={<VPTooltip />} cursor={{ fill: "rgba(255,255,255,0.04)" }} />
+            {heading && <Tooltip portal={heading} isAnimationActive={false}
+              content={<VPTooltip base={base} symbol={symbol}/>} cursor={{ fill: "var(--color-fg)", fillOpacity: .06 }}/>}
 
             {/* Value Area background */}
             <ReferenceArea

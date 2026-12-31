@@ -10,7 +10,7 @@
  * где проходят объёмные уровни ОТНОСИТЕЛЬНО текущей цены и свечей, без
  * перевода взгляда на соседний график с собственной шкалой.
  */
-import type { VolumeProfile } from "@/components/VolumeProfile";
+import type { VolumeProfile, VolumeProfileLevel } from "@/components/VolumeProfile";
 import { CHART_COLORS } from "@/lib/candlestickChart";
 
 // Полупрозрачные: профиль — фон для свечей, а не самостоятельная картинка.
@@ -34,12 +34,14 @@ export function drawVolumeProfileOverlay(
   plotW: number,
   plotH: number,
   vp: VolumeProfile | null,
-  opts: { widthRatio?: number } = {},
-): void {
+  opts: { widthRatio?: number; hover?: {mx:number; my:number} | null } = {},
+): VolumeProfileLevel | undefined {
   if (!vp || !vp.levels?.length) return;
 
   const maxBarW = plotW * (opts.widthRatio ?? DEFAULT_WIDTH_RATIO);
   const right = plotX + plotW;
+  const { hover } = opts;
+  let hit: VolumeProfileLevel | undefined;
 
   ctx.save();
   ctx.beginPath();
@@ -56,6 +58,8 @@ export function drawVolumeProfileOverlay(
     const h = Math.max(1, yBot - yTop);
     if (yBot < 0 || yTop > plotH) continue;
     const w = Math.max(1, (lvl.pct / 100) * maxBarW);
+    if (hover && lvl.volume > 0 && hover.mx >= right - w && hover.mx <= right &&
+        hover.my >= yTop && hover.my < yTop + h) hit = lvl;
     ctx.fillStyle = lvl.isPoc ? POC_FILL : lvl.isVa ? VA_FILL : OUT_FILL;
     ctx.fillRect(right - w, yTop, w, h);
   }
@@ -86,4 +90,5 @@ export function drawVolumeProfileOverlay(
   }
 
   ctx.restore();
+  return hit;
 }

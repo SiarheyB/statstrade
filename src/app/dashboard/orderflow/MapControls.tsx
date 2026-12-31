@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useImperativeHandle, useState, type Ref, type ReactNode } from "react";
+import type { makeStudy } from "./renderMap";
 import { ChevronDown } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { useTheme } from "@/components/ThemeProvider";
@@ -204,17 +205,64 @@ export function MapControls({
   );
 }
 
+// The canvas resolves the visible bar. Keep its selection local so a pointer
+// move never re-renders the page or restarts market data effects.
+export function StudyValues({ref, study, active, base}: {
+  ref: Ref<(index: number, band: number) => void>;
+  study: ReturnType<typeof makeStudy>;
+  active: Indicator;
+  base: string;
+}) {
+  const {locale} = useI18n();
+  const l = mapCopy[locale];
+  const [{index, band}, setFocus] = useState({index:-1, band:0});
+  useImperativeHandle(ref, () => (i, k) => {
+    if (i !== index || k !== band) setFocus({index:i, band:k});
+  }, [index, band]);
+  const format = (n: number | null | undefined, unit: string, signed = false, approx = false) => {
+    if (n == null) return "—";
+    return (approx ? "≈" : "") + n.toLocaleString(locale, {
+      maximumFractionDigits: unit === "%" ? 1 : Math.abs(n) < .01 ? 8 : 2,
+      signDisplay: signed ? "exceptZero" : "auto",
+    }) + (unit === "%" ? "%" : unit && " " + unit);
+  };
+  let content;
+  if (study.kind === "flow") {
+    const count = active === "trades" || active === "tradeDelta";
+    const value = study.values[index];
+    content = <>
+      <span>{count || active === "volume" ? l[active] : "Δ"} <b data-sign={study.signed && Math.sign(value ?? 0)}>{format(value, count ? "" : base, study.signed)}</b></span>
+      {study.cvd && <span>CVD <b>{format(study.cvd[index], base, true)}</b></span>}
+    </>;
+  } else if (study.kind === "depth") {
+    content = study.curves.map((line, side) => (
+      <span key={side}>{side ? l.asks : l.bids} <b data-sign={side ? -1 : 1}>{format(line[index]?.value, "USDT", false, line[index]?.partial)}</b></span>
+    ));
+  } else {
+    const cell = study.cells[index]?.[band];
+    const from = band ? BANDS[band - 1] : 0;
+    content = <span>{l.imbalance} {from.toLocaleString(locale)}–{BANDS[band].toLocaleString(locale)}% <b>{format(cell?.value, "%", true, !cell?.complete)}</b></span>;
+  }
+  return <div className={styles.studyValues} aria-label={locale === "ru" ? "Значения индикатора" : "Indicator values"}>{content}</div>;
+}
+
 export function MapTabs({
   prefs,
   change,
   available,
   active,
-}: Common & { available: Indicator[]; active: Indicator }) {
+  children,
+}: Common & { available: Indicator[]; active: Indicator; children?: ReactNode }) {
   const { t, locale } = useI18n();
   const l = mapCopy[locale];
   const labels = { ...l, cvd: "Δ / CVD", one: l.depth + " 1%", eight: l.depth + " 8%" };
   return (
     <div className={styles.tabs}>
+      <select className={styles.studyPicker} value={active}
+        aria-label={locale === "ru" ? "Индикатор под картой ордеров" : "Order map indicator"}
+        onChange={event => change({indicator:available[event.currentTarget.selectedIndex]})}>
+        {available.map(key => <option key={key} value={key} label={labels[key]} aria-label={labels[key]}/>)}
+      </select>
       {available.map((key) => (
         <button
           key={key}
@@ -236,6 +284,7 @@ export function MapTabs({
           {l.cumulative}
         </label>
       )}
+      {children}
     </div>
   );
 }

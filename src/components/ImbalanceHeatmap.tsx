@@ -1,6 +1,7 @@
 "use client";
 
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
+import styles from "./ChartHeader.module.css";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, Cell, ReferenceLine } from "recharts";
 import { useI18n } from "@/lib/i18n/provider";
 import { HelpCircle } from "lucide-react";
@@ -22,9 +23,9 @@ function fmtTime(ms: number, tz: TimezoneId): string {
 
 // ─── Colors ────────────────────────────────────────────────────────────────
 
-const GRID = "#242b3a";
-const AXIS = "#5c6577";
-const ZERO_LINE = "rgba(255,255,255,0.12)";
+const GRID = "var(--color-border)";
+const AXIS = "var(--color-muted)";
+const ZERO_LINE = "var(--color-border-strong)";
 
 // Цвет бара в зависимости от imbalance ratio: -1 (зелёный) → 0 (серый) → +1 (красный).
 function barColor(r: number): string {
@@ -37,35 +38,23 @@ function barColor(r: number): string {
 
 // ─── Custom Tooltip ───────────────────────────────────────────────────────
 
-function ImbalanceTooltip({
-  t,
-  timezone,
-  active,
-  payload,
-}: {
-  t: (k: string, p?: Record<string, string | number>) => string;
-  timezone: TimezoneId;
+function ImbalanceTooltip({active, payload}: {
   active?: boolean;
   payload?: { payload: { time: number; ratio: number } }[];
 }) {
-  if (!active || !payload || !payload.length) return null;
-  const d = payload[0].payload;
-  const isBid = d.ratio < -0.1;
-  const isAsk = d.ratio > 0.1;
-  const sideKey = isBid ? "of.imbalanceBidDominance" : isAsk ? "of.imbalanceAskDominance" : "of.imbalanceNeutral";
-  const actionKey = isBid ? "of.imbalanceBidAction" : isAsk ? "of.imbalanceAskAction" : "of.imbalanceNeutralAction";
+  const { t, timezone, locale } = useI18n();
+  const point = payload?.[0]?.payload;
+  if (!active || !point) return null;
+  const { time, ratio } = point;
+  const side = ratio < -.1 ? "Bid" : ratio > .1 ? "Ask" : null;
+  const value = ratio.toLocaleString(locale,{minimumFractionDigits:3, maximumFractionDigits:3, signDisplay:"exceptZero"}).replace("-", "−");
   return (
-    <div className="rounded-lg border border-border-strong bg-surface-2 px-3 py-2 text-xs shadow-lg max-w-[260px]">
-      <div className="text-faint">{fmtTime(d.time, timezone)}</div>
-      <div className={d.ratio < 0 ? "text-profit" : d.ratio > 0 ? "text-loss" : "text-muted"}>
-        {t("of.imbalanceRatio", { ratio: d.ratio.toFixed(3) })}
-      </div>
-      <div className="text-faint mt-0.5">{t(sideKey)}</div>
-      {isBid || isAsk ? (
-        <div className="text-faint/70 mt-1.5 pt-1.5 border-t border-border/20 leading-tight">
-          {t(actionKey)}
-        </div>
-      ) : null}
+    <div className={styles.panelValues}>
+      <span>{fmtTime(time, timezone)}</span>
+      <b>{locale === "ru" ? "Коэффициент" : "Ratio"} {value}</b>
+      <span className={side === "Bid" ? "text-profit" : side === "Ask" ? "text-loss" : "text-muted"}>
+        {t(side ? "of.imbalance" + side + "Dominance" : "of.imbalanceNeutral")}
+      </span>
     </div>
   );
 }
@@ -82,6 +71,7 @@ function ImbalanceHeatmap({
   error: string | null;
 }) {
   const { t, timezone } = useI18n();
+  const [heading, setHeading] = useState<HTMLDivElement | null>(null);
 
   // Хук должен вызываться на каждом рендере в одном и том же порядке —
   // до любых early return (loading/error/empty), иначе React теряет
@@ -138,10 +128,15 @@ function ImbalanceHeatmap({
 
   return (
     <div className="card p-3 mt-3">
-      <div className="text-xs font-medium text-muted mb-1 inline-flex items-center gap-1.5">
-        {t("of.imbalanceTitle") || "Bid/Ask Imbalance"}
-        <span title={t("of.imbalanceHint")} className="inline-flex cursor-help"><HelpCircle size={12} className="text-faint shrink-0" /></span>
-      </div>
+      <header className={styles.panel}>
+        <span className="font-medium inline-flex items-center gap-1.5">
+          {t("of.imbalanceTitle")}
+          <span title={t("of.imbalanceHint")} className="inline-flex cursor-help">
+            <HelpCircle size={12} className="text-faint shrink-0" />
+          </span>
+        </span>
+        <div ref={setHeading}/>
+      </header>
       {data && data.alerts && data.alerts.length > 0 && (
         <div className="text-xs text-muted mb-2">
           {data.alerts.length} {t("of.alerts") || "alerts"}
@@ -171,7 +166,8 @@ function ImbalanceHeatmap({
               stroke={GRID}
               width={30}
             />
-            <Tooltip content={<ImbalanceTooltip t={t} timezone={timezone} />} cursor={{ fill: "rgba(255,255,255,0.04)" }} />
+            {heading && <Tooltip portal={heading} isAnimationActive={false}
+              content={<ImbalanceTooltip/>} cursor={{ fill: "var(--color-fg)", fillOpacity: .06 }}/>}
             <ReferenceLine y={0} stroke={ZERO_LINE} strokeWidth={1} />
             <Bar dataKey="ratio" isAnimationActive={false} minPointSize={1}>
               {chartData.map((entry, idx) => (

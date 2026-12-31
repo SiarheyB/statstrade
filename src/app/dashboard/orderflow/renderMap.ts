@@ -261,4 +261,5 @@ export function paintStudy(
     ctx.fillText(empty, left + 3, h / 2 + 4, Math.max(1, w - left - 12));
   }
   for (const [text, py, color] of labels) label(text, py, color);
+  return focus;
 }

@@ -15,7 +15,7 @@ import { useTheme } from "@/components/ThemeProvider";
 import VolumeProfile from "@/components/VolumeProfile";
 import type { VolumeProfile as VPData } from "@/components/VolumeProfile";
 import { drawVolumeProfileOverlay } from "@/components/VolumeProfileOverlay";
-import { profileFromFootprint } from "@/lib/visibleVolumeProfile";
+import { cacheVisibleProfile, profileFromFootprint } from "@/lib/visibleVolumeProfile";
 import { drawDivergenceMarkers } from "@/components/DivergenceOverlay";
 import { drawAbsorptionMarkers } from "@/components/AbsorptionOverlay";
 import { drawDrawings } from "@/components/DrawingOverlay";
@@ -50,7 +50,7 @@ import {
   drawTimeCrosshairTag,
   fmtCrosshairLabel,
   drawChartWatermarks,
-  drawTooltipBox,
+  candleAtTime,
   drawHistoryStartBoundary,
   fmtPriceLabel as fmtP,
   fmtValLabel as fmtVal,
@@ -64,16 +64,17 @@ import { useWakeLock } from "@/lib/useWakeLock";
 import { readChartPrefs, writeChartPrefs, prefString } from "@/lib/chartPrefs";
 import { appendOlderHistory } from "@/lib/chartHistory";
 
-import { MIN_SAMPLES, mergeDepth, type DepthFrame } from "@/lib/depth";
+import { BANDS, MIN_SAMPLES, mergeDepth, type DepthFrame } from "@/lib/depth";
 import { useMarketFeed } from "./useMarketFeed";
 import { useMapDetail } from "./useMapDetail";
 import { formatThreshold, mapCopy } from "./mapCopy";
-import ZoneSummary, { type ZoneReadout } from "./ZoneSummary";
+import ChartHeader, { type ChartReadout } from "@/components/ChartHeader";
+import ZoneSummary from "./ZoneSummary";
 import DepthCoverage from "./depth/DepthCoverage";
-import { availableIndicators, columnBounds, mapPrefs, marketSupport, mapZones, needsDepth, type MapPrefs } from "./mapModel";
+import { availableIndicators, columnBounds, mapPrefs, marketSupport, mapZones, needsDepth, wallAt, type MapZone, type MapPrefs } from "./mapModel";
 import type { OrderflowIndicators } from "@/lib/orderflowAccess";
 import { makeStudy, paintProfile, paintStudy, paintZones, prepareMapCanvas, profileWidth } from "./renderMap";
-import { MapControls, MapTabs } from "./MapControls";
+import { MapControls, MapTabs, StudyValues } from "./MapControls";
 import styles from "./map.module.css";
 
 const EMPTY_DRAWINGS: DrawingRow[] = [];
@@ -273,6 +274,7 @@ export default function OrderflowPage() {
   const regions = useMemo(() => mapZones(panel, interval, prefs.depth, theme), [panel, interval, prefs.depth, theme]);
   const study = useMemo(() => makeStudy(indicator, prefs.cumulative, data?.delta ?? null, panel, interval),
     [indicator, prefs.cumulative, data?.delta, panel, interval]);
+  const heat = study.kind === "heat" ? study : undefined;
   const depthStatus = useMemo(() => {
     if (!depthEnabled) return null;
     if (feed.error) return t(feed.error);
@@ -321,8 +323,11 @@ export default function OrderflowPage() {
   useWakeLock();
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const zoneReadout = useRef<ZoneReadout>(null);
-  const skipZoneClick = useRef(false);
+  const readout = useRef<ChartReadout<MapZone>>(null);
+  const getProfile = useMemo(() => cacheVisibleProfile(profileFromFootprint), []);
+  const studyValues = useRef<(index: number, band: number) => void>(null);
+  const studyHover = useRef<{mx: number; band: number} | null>(null);
+  const crosshairX = useRef<number | undefined>(undefined);
   const deltaRef = useRef<HTMLCanvasElement>(null);
   const offRef = useRef<{ key: string; source: ObHeatmap; canvas: HTMLCanvasElement } | null>(null);
   // Кэш fYMin/fYMax/candleStep — иначе draw() проходил бы весь массив свечей
@@ -581,10 +586,10 @@ export default function OrderflowPage() {
     }
   }, [data, symbol, exchange, range]);
 
-  const redrawAllRef = useRef<() => void>(() => {});
+  const redrawAllRef = useRef<(click?:boolean) => void>(() => {});
   const {
-    viewRef, layoutRef, boundsRef, hoverRef, snappedRef, dragRef, drawingDragRef, drawingResizeRef,
-    onMove, onLeave, onDown, onUp, onDouble, zoomTime,
+    viewRef, layoutRef, boundsRef, hoverRef, snappedRef, drawingDragRef, drawingResizeRef,
+    onMove, onLeave, onDown, onUp, onDouble, onClick, onKeyDown, zoomTime, scheduleRedraw,
   } = useChartInteractions({
     canvasRef,
     getCandles: getMergedCandles,
@@ -601,7 +606,8 @@ export default function OrderflowPage() {
     setShowDrawingEditor,
     saveDrawing,
     updateDrawing,
-    redraw: () => redrawAllRef.current(),
+    redraw: click => redrawAllRef.current(click),
+    clearInspection: () => readout.current?.clear(),
     getHasMoreHistory: () => hasMoreHistoryRef.current,
     onNeedHistory: () => { void loadMoreHistory(); },
     onDrawingMoved: handleDrawingMoved,
@@ -836,7 +842,7 @@ export default function OrderflowPage() {
     };
   }, [enabled, range, symbol, exchange, timezone]);
 
-  const draw = useCallback((click?: { mx: number; my: number }) => {
+  const draw = useCallback((click = false) => {
     const cv = canvasRef.current;
     // Карта лимиток приходит второй фазой загрузки, поэтому её может ещё не
     // быть — свечи рисуем сразу, а heatmap ложится поверх, когда доедет.
@@ -1000,9 +1006,16 @@ export default function OrderflowPage() {
       }
       } // if (hm)
     }
-    const hov = hoverRef.current;
-    const hit = regions.length ? paintZones(ctx, regions, prefs.depth.opacity, sx, sy, layout, click ?? hov) : undefined;
-    const displayedZone = zoneReadout.current?.(hit, !!click);
+    const anchor = !activeTool && !click && readout.current?.anchor;
+    const lower = !anchor && !activeTool && studyHover.current;
+    let hov = anchor ? { mx: sx(anchor.time), my: sy(anchor.price) } : hoverRef.current;
+    if (lower) {
+      const time = t0 + ((lower.mx - plotX) / plotW) * xspan;
+      const bar = candleAtTime(candles, time, candleStep);
+      hov = { mx: lower.mx, my: bar ? Math.max(0, Math.min(plotH, sy(bar.c))) : plotH };
+    }
+    crosshairX.current = hov?.mx;
+    const hit = regions.length ? paintZones(ctx, regions, prefs.depth.opacity, sx, sy, layout, lower ? null : hov) : undefined;
     ctx.restore();
 
     if (prefs.depth.visible && prefs.depth.profile && panel?.profile) {
@@ -1044,9 +1057,9 @@ export default function OrderflowPage() {
     // footprint (реальный объём по каждой цене), а не берётся из панели:
     // панель показывает фиксированный период, не связанный с тем, что на
     // экране после зума/панорамы.
-    if (access?.volumeProfile && showVpOverlay && fp) {
-      drawVolumeProfileOverlay(ctx, sy, plotX, plotW, plotH, profileFromFootprint(fp.candles, t0, t1));
-    }
+    const profile = access?.volumeProfile && showVpOverlay && fp
+      ? drawVolumeProfileOverlay(ctx, sy, plotX, plotW, plotH, getProfile(fp.candles, t0, t1), {hover:hov})
+      : undefined;
 
     const colW = fp ? (fp.interval / xspan) * plotW : 0;
     if (clusters && fp && fp.maxVol > 0 && fp.candles.length) {
@@ -1233,29 +1246,27 @@ export default function OrderflowPage() {
       const ms = t0 + ((cx - plotX) / plotW) * xspan;
       const priceH = yMin + (1 - cy / plotH) * yspan;
 
-      const insideHeatmap = !!hm &&
-        cx >= Math.min(hmX0, hmX1) && cx <= Math.max(hmX0, hmX1) &&
-        priceH >= hm.priceMin && priceH <= hm.priceMax;
-      const colIdx = hm ? Math.max(0, Math.min(hm.cols - 1,
-        Math.floor(((cx - hmX0) / Math.max(1, hmX1 - hmX0)) * hm.cols))) : 0;
-      const binIdx = hm ? Math.max(0, Math.min(hm.bins - 1, Math.floor(((priceH - hm.priceMin) / (hm.priceMax - hm.priceMin || 1)) * hm.bins))) : 0;
-      const vol = insideHeatmap && hm ? (hm.grid[colIdx]?.[binIdx] ?? 0) : 0;
-
       drawPriceCrosshairTag(ctx, priceH, cy, layout, marketPrice(priceH));
+      const cndl = candleAtTime(candles, ms, candleStep);
+      drawTimeCrosshairTag(ctx, fmtCrosshairLabel(cndl?.t ?? ms, timezone, locale), cx, layout);
 
-      const stepMs = candles.length > 1 ? candles[1].t - candles[0].t : 0;
-      const cndl = stepMs ? candles.find((k) => ms >= k.t && ms < k.t + stepMs) : undefined;
-      const timeLabel = fmtCrosshairLabel(cndl ? cndl.t : ms, timezone, locale);
-      drawTimeCrosshairTag(ctx, timeLabel, cx, layout);
-
-      const base = baseAsset(data.symbol);
-      const hasWall = showLiq && insideHeatmap && !!hm && vol > 0 && hm.maxVal > 0 && vol / hm.maxVal >= minT;
-      if (hasWall && !displayedZone) {
-        drawTooltipBox(ctx, [t("of.tipLimitOrder"), `${marketPrice(priceH)} · ${fmtVal(vol)} ${base}`], cx, cy, layout);
+      // Follow the same stacking order as the canvas, including historical rasters.
+      let wall;
+      if (showLiq && !hit && !lower) {
+        wall = hm ? wallAt(hm, ms, priceH, minT) : undefined;
+        for (let i = historySegmentsRef.current.length - 1; !wall && i >= 0; i--) {
+          const segment = usableHeatmap(historySegmentsRef.current[i].heatmap);
+          if (segment) wall = wallAt(segment, ms, priceH, minT);
+        }
       }
-    }
+      const cell = lower && heat
+        ? heat.cells[heat.times.findIndex(t => ms >= t - heat.step / 2 && ms < t + heat.step / 2)]?.[lower.band]
+        : undefined;
+      readout.current?.update({ time:ms, price:priceH, candle:cndl, zone:hit, wall, imbalance:cell,
+        profile: hit || wall || lower ? undefined : profile }, click);
+    } else readout.current?.update();
     ctx.restore();
-  }, [access, data, theme, regions, prefs.depth, panel, minT, gamma, clusters, showLiq, showVpOverlay, showDivergence, divergenceSignals, showAbsorption, absorptionSignals, showDrawings, drawings, selectedDrawingId, t, range, timezone, locale, activeTool, drawingPoints, magnet, getMergedCandles, mergedFootprint, historyVersion, boundsRef, drawingDragRef, drawingResizeRef, hoverRef, layoutRef, snappedRef, viewRef]);
+  }, [access, data, theme, regions, heat, getProfile, prefs.depth, panel, minT, gamma, clusters, showLiq, showVpOverlay, showDivergence, divergenceSignals, showAbsorption, absorptionSignals, showDrawings, drawings, selectedDrawingId, t, range, timezone, locale, activeTool, drawingPoints, magnet, getMergedCandles, mergedFootprint, historyVersion, boundsRef, drawingDragRef, drawingResizeRef, hoverRef, layoutRef, snappedRef, viewRef]);
 
   const drawDelta = useCallback(() => {
     const cv = deltaRef.current;
@@ -1271,12 +1282,13 @@ export default function OrderflowPage() {
       ? feed.error ? t(feed.error) : !panel ? t("common.loading") : indicator === "tradeDelta" ? l.noTradeDelta : l.missing
       : t(viewingUnpaginatedHistory ? "of.noDeltaHistory" : "of.noDelta");
     ctx.save();
-    paintStudy(ctx, study, theme, W, H, t0, t1, hoverRef.current?.mx, empty);
+    const focus = paintStudy(ctx, study, theme, W, H, t0, t1, crosshairX.current, empty);
+    studyValues.current?.(focus ?? -1, study.kind === "heat" ? studyHover.current?.band ?? 0 : 0);
     ctx.restore();
-  }, [data, study, theme, indicator, feed.error, panel, t, l, viewRef, hoverRef]);
+  }, [data, study, theme, indicator, feed.error, panel, t, l, viewRef]);
 
-  const redrawAll = useCallback(() => {
-    draw();
+  const redrawAll = useCallback((click = false) => {
+    draw(click);
     drawDelta();
   }, [draw, drawDelta]);
   useEffect(() => { redrawAllRef.current = redrawAll; }, [redrawAll]);
@@ -1294,6 +1306,7 @@ export default function OrderflowPage() {
     lastResetKeyRef.current = marketKey;
     viewRef.current = null;
     hoverRef.current = null;
+    studyHover.current = null;
     setDrawingPoints([]);
     setSelectedDrawingId(null);
     setShowDrawingEditor(false);
@@ -1331,7 +1344,6 @@ export default function OrderflowPage() {
   const threshold = metaMinCoins[`${symbol.toUpperCase()}|${exchange.endsWith("-futures") ? "futures" : "spot"}`] ?? bigLimitFor(symbol);
   const base = baseAsset(symbol);
   const last = data?.candles?.at(-1);
-  const move = last && last.o > 0 ? 100 * (last.c - last.o) / last.o : null;
   const filters = fsActive ? fullSettings : prefs.filters;
   const toggleFull = () => { setFullSettings(false); fsToggle(); };
 
@@ -1390,25 +1402,23 @@ export default function OrderflowPage() {
             ["of.absorption", "of.hintAbsorption", showAbsorption, setShowAbsorption],
           ]}/>}
         {!loadingMarket && error && <div role="alert" className="p-3 text-sm text-loss">{error}</div>}
-        <div className={styles.summary} data-zones={!!interval && prefs.depth.visible}>
-          {market && <span aria-hidden className={styles.coin} data-asset={base}>{base === "ETH" ? "Ξ" : "₿"}</span>}
-          <strong>{symbol}</strong><span className={styles.timeframe}>{range}</span>
-          <ZoneSummary key={hasChart ? marketKey : "empty"} ref={zoneReadout} locale={locale} regions={regions}>
+        <ChartHeader key={hasChart ? marketKey : "empty"} ref={readout}
+          symbol={symbol} interval={range} base={base} last={last} onLeave={onLeave}
+          icon={market && <span aria-hidden className={styles.coin} data-asset={base}>{base === "ETH" ? "Ξ" : "₿"}</span>}
+          fullscreen={<FullscreenButton active={fsActive} onToggle={toggleFull}/>}
+          showWalls={showLiq} showProfile={!!access?.volumeProfile && showVpOverlay}
+          zones={regions} renderZone={(zone, pinned) => <ZoneSummary zone={zone} pinned={pinned} locale={locale}/>}>
+          {time => <div className={styles.summary}>
+            {time && <span className={styles.timestamp}>{time}</span>}
             <span className={styles.venue}>{market ? "Binance " + (exchange.endsWith("spot") ? l.spot : l.futures) : exchange}</span>
-            {!loadingMarket && last && <b className="font-mono text-fg">{last.c.toLocaleString(locale,{maximumSignificantDigits:9})}</b>}
-            {!loadingMarket && move !== null && <span className={clsx(styles.move, move >= 0 ? "text-profit" : "text-loss")} title={l.candle}>
-              {move.toLocaleString(locale,{maximumFractionDigits:2,signDisplay:"exceptZero"})}%
-            </span>}
-            <span className="flex-1" />
             {interval && prefs.depth.visible && panel?.coverage && (
               <DepthCoverage coverage={panel.coverage} locale={locale} className={styles.coverage}/>
             )}
             {showLiq && threshold > 0 && <span className={styles.limit} title={t("of.onlyBigLimits", {n:threshold,coin:base})}>
               {l.limits} {threshold.toLocaleString(locale)} {base}
             </span>}
-          </ZoneSummary>
-          <FullscreenButton active={fsActive} onToggle={toggleFull}/>
-        </div>
+          </div>}
+        </ChartHeader>
         {loadingMarket || (loading && !data?.candles?.length) ? (
           <BtcSpinner label={t("common.loading")} />
         ) : !data?.candles?.length && !hm ? (
@@ -1434,26 +1444,10 @@ export default function OrderflowPage() {
                 <canvas
                   ref={canvasRef} aria-label={symbol + " · " + exchange + " · " + range}
                   className="w-full h-full absolute inset-0"
-                  onMouseMove={e => {
-                    onMove(e);
-                    const start = dragRef.current;
-                    const point = hoverRef.current;
-                    if (start && point && Math.hypot(point.mx - start.mx, point.my - start.my) > 3) {
-                      skipZoneClick.current = true;
-                    }
-                  }}
-                  onMouseLeave={onLeave}
-                  onMouseDown={e => {
-                    onDown(e);
-                    const drag = dragRef.current;
-                    skipZoneClick.current = !drag || drag.mode !== "pan" || !!drag.drawingId || !!activeTool;
-                  }}
-                  onMouseUp={onUp} onDoubleClick={onDouble}
-                  onClick={e => {
-                    if (skipZoneClick.current || activeTool || !regions.length) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    draw({ mx: e.clientX - rect.left, my: e.clientY - rect.top });
-                  }}
+                  tabIndex={0}
+                  onMouseMove={onMove} onMouseLeave={onLeave}
+                  onMouseDown={onDown} onMouseUp={onUp} onDoubleClick={onDouble}
+                  onClick={onClick} onKeyDown={onKeyDown}
                 />
                 {(loadingHistory || overlaysLoading) && <div className={styles.loading}>
                   <RefreshCw size={13} className="animate-spin"/>
@@ -1467,9 +1461,21 @@ export default function OrderflowPage() {
               </div>
             </div>
             <div className={styles.study}>
-              <canvas ref={deltaRef} className="w-full h-full" aria-label={indicator === "cvd" ? "Δ / CVD" : indicator === "one" ? l.depth + " 1%" : indicator === "eight" ? l.depth + " 8%" : l[indicator]}/>
+              <canvas ref={deltaRef} className="w-full h-full cursor-crosshair"
+                aria-label={indicator === "cvd" ? "Δ / CVD" : indicator === "one" ? l.depth + " 1%" : indicator === "eight" ? l.depth + " 8%" : l[indicator]}
+                onMouseMove={e => {
+                  if (readout.current?.anchor || activeTool) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const row = Math.floor((rect.bottom - 3 - e.clientY) / (rect.height - 6) * BANDS.length);
+                  studyHover.current = {mx:e.clientX - rect.left, band:Math.max(0, Math.min(BANDS.length - 1, row))};
+                  scheduleRedraw();
+                }}
+                onMouseLeave={() => { studyHover.current = null; scheduleRedraw(); }}
+              />
             </div>
-            <MapTabs prefs={prefs} active={indicator} change={change} available={tabs}/>
+            <MapTabs prefs={prefs} active={indicator} change={change} available={tabs}>
+              <StudyValues ref={studyValues} study={study} active={indicator} base={base}/>
+            </MapTabs>
             <div className={styles.legend}>
               <span><i className="bg-profit"/>{l.bid}</span>
               <span><i className="bg-loss"/>{l.ask}</span>
@@ -1488,7 +1494,7 @@ export default function OrderflowPage() {
             {t("of."+key)}<ChevronDown size={13}/>
           </button>)}
         </div>
-        {openDetail === "volumeProfile" && <VolumeProfile data={vp.data?.volumeProfile ?? null} loading={vp.loading} error={vp.error}/>}
+        {openDetail === "volumeProfile" && <VolumeProfile base={base} data={vp.data?.volumeProfile ?? null} loading={vp.loading} error={vp.error}/>}
         {openDetail === "imbalanceTitle" && <ImbalanceHeatmap data={imbalance.data?.imbalance ?? null} loading={imbalance.loading} error={imbalance.error}/>}
         {openDetail === "divergenceTitle" && <DivergenceHistory signals={divergenceSignals} loading={divergence.loading} error={divergence.error}/>}
         {openDetail === "absorptionTitle" && <AbsorptionPanel signals={absorptionSignals} loading={absorption.loading} error={absorption.error}/>}

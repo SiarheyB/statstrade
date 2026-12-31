@@ -12,10 +12,11 @@ import DivergenceHistory from "@/components/DivergenceHistory";
 import DrawingToolbar from "@/components/DrawingToolbar";
 import DrawingEditor from "@/components/DrawingEditor";
 import FullscreenButton from "@/components/FullscreenButton";
+import ChartHeader, { type ChartReadout } from "@/components/ChartHeader";
 import { drawDrawings } from "@/components/DrawingOverlay";
 import { drawDivergenceMarkers } from "@/components/DivergenceOverlay";
 import { drawVolumeProfileOverlay } from "@/components/VolumeProfileOverlay";
-import { profileFromCandles } from "@/lib/visibleVolumeProfile";
+import { cacheVisibleProfile, profileFromCandles } from "@/lib/visibleVolumeProfile";
 import type { Imbalance, DivergenceSignal, VolumeProfile as VP } from "@/lib/orderflow";
 import type { DrawingRow, DrawingToolType, DrawingPoint } from "@/lib/drawings";
 import {
@@ -31,11 +32,9 @@ import {
   drawPriceCrosshairTag,
   drawTimeCrosshairTag,
   drawChartWatermarks,
-  drawTooltipBox,
   drawDeltaCvdChart,
   drawTwoLineSeries,
   drawHistoryStartBoundary,
-  fmtPriceLabel,
   fmtCrosshairLabel,
   CHART_COLORS,
   setChartTheme,
@@ -385,14 +384,16 @@ export default function ForexView() {
 
   // ─── Pan / zoom / drawing-tools interaction layer (shared with orderflow) ─
 
-  const redrawAllRef = useRef<() => void>(() => {});
+  const readout = useRef<ChartReadout>(null);
+  const getProfile = useMemo(() => cacheVisibleProfile(profileFromCandles), []);
+  const redrawAllRef = useRef<(click?:boolean) => void>(() => {});
   // drawDelta/drawBA не рисуют курсор/кроссхэйр — их результат зависит
   // только от data и видимого диапазона (t0/t1), поэтому чистый hover
   // (mousemove без пана/зума) не должен их перерисовывать заново.
   const deltaBaDrawnRef = useRef<{ data: unknown; t0: number; t1: number } | null>(null);
   const {
     viewRef, layoutRef, boundsRef, hoverRef, snappedRef, drawingDragRef, drawingResizeRef,
-    onMove, onLeave, onDown, onUp, onDouble,
+    onMove, onLeave, onDown, onUp, onDouble, onClick, onKeyDown,
   } = useChartInteractions({
     canvasRef: candleCanvasRef,
     getCandles: () => candles,
@@ -411,7 +412,8 @@ export default function ForexView() {
     setShowDrawingEditor,
     saveDrawing,
     updateDrawing: updateDrawingApi,
-    redraw: () => redrawAllRef.current(),
+    redraw: click => redrawAllRef.current(click),
+    clearInspection: () => readout.current?.clear(),
     getHasMoreHistory: () => hasMoreHistoryRef.current,
     onNeedHistory: () => { void loadMoreHistory(); },
     onDrawingMoved: handleDrawingMoved,
@@ -634,14 +636,14 @@ function inferBinSize(levels: { price: number }[]): number {
 
   // ─── Draw candle chart — same primitives as /dashboard/orderflow ─────
 
-  const draw = useCallback(() => {
+  const draw = useCallback((click = false) => {
     const cv = candleCanvasRef.current;
     if (!cv || !data) return;
     const dpr = window.devicePixelRatio || 1;
     const W = cv.clientWidth;
     const H = cv.clientHeight;
-    cv.width = Math.round(W * dpr);
-    cv.height = Math.round(H * dpr);
+    if (cv.width !== Math.round(W * dpr)) cv.width = Math.round(W * dpr);
+    if (cv.height !== Math.round(H * dpr)) cv.height = Math.round(H * dpr);
     const ctx = cv.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -657,6 +659,7 @@ function inferBinSize(levels: { price: number }[]): number {
       return;
     }
 
+    ctx.save();
     const layout = computePlotLayout(W, H);
     const { plotX, plotW, plotH } = layout;
     layoutRef.current = { plotX, plotW, plotH };
@@ -702,9 +705,11 @@ function inferBinSize(levels: { price: number }[]): number {
     if (sessionIds.length > 0) {
       drawSessionBoxes(ctx, sessionWindows(t0, t1, sessionIds), candles, sx, sy, layout);
     }
-    if (showVpOverlay) {
-      drawVolumeProfileOverlay(ctx, sy, plotX, plotW, plotH, profileFromCandles(candles, t0, t1));
-    }
+    const anchor = !activeTool && !click && readout.current?.anchor;
+    const hov = anchor ? { mx: sx(anchor.time), my: sy(anchor.price) } : hoverRef.current;
+    const profile = showVpOverlay
+      ? drawVolumeProfileOverlay(ctx, sy, plotX, plotW, plotH, getProfile(candles, t0, t1), {hover:hov})
+      : undefined;
     drawCandlesticks(ctx, candles, sx, sy, plotX, plotW, xspan, { bodyRatio: 0.4, stepMs: candleStep });
     if (!hasMoreHistoryRef.current && candles.length) {
       drawHistoryStartBoundary(ctx, sx(candles[0].t), layout, t("fx.historyStart"));
@@ -777,11 +782,8 @@ function inferBinSize(levels: { price: number }[]): number {
     const last = candles[candles.length - 1].c;
     drawLastPriceTag(ctx, last, sy(last), layout);
 
-    // Инструмент слева вверху и водяной знак справа внизу — после данных,
-    // но до курсора: см. drawChartWatermarks.
-    drawChartWatermarks(ctx, symbol, layout);
+    drawChartWatermarks(ctx, "", layout);
 
-    const hov = hoverRef.current;
     if (hov && hov.mx >= plotX && hov.mx <= plotX + plotW && hov.my >= 0 && hov.my <= plotH) {
       let cx = hov.mx;
       let cy = hov.my;
@@ -815,17 +817,10 @@ function inferBinSize(levels: { price: number }[]): number {
       const timeLabel = fmtCrosshairLabel(cndl ? cndl.t : ms, timezone, locale);
       drawTimeCrosshairTag(ctx, timeLabel, cx, layout);
 
-      if (cndl) {
-        // Без даты/времени отдельной строкой — она уже есть в бирке под
-        // курсором (timeLabel выше), как на карте ордеров.
-        const lines = [
-          `O ${fmtPriceLabel(cndl.o)}  H ${fmtPriceLabel(cndl.h)}`,
-          `L ${fmtPriceLabel(cndl.l)}  C ${fmtPriceLabel(cndl.c)}`,
-        ];
-        drawTooltipBox(ctx, lines, cx, cy, layout);
-      }
-    }
-  }, [data, candles, getTimeAxis, chartRange, candleStep, timezone, locale, t, symbol, showVpOverlay, sessionIds, showDrawings, drawings, selectedDrawingId, activeTool, drawingPoints, magnet, boundsRef, viewRef, layoutRef, hoverRef, snappedRef, drawingDragRef, drawingResizeRef, divSignals, showDivergence]);
+      readout.current?.update({ time:ms, price:priceH, candle:cndl, profile }, click);
+    } else readout.current?.update();
+    ctx.restore();
+  }, [data, candles, getTimeAxis, getProfile, chartRange, candleStep, timezone, locale, t, showVpOverlay, sessionIds, showDrawings, drawings, selectedDrawingId, activeTool, drawingPoints, magnet, boundsRef, viewRef, layoutRef, hoverRef, snappedRef, drawingDragRef, drawingResizeRef, divSignals, showDivergence]);
 
   // ─── Draw delta/CVD — same renderer as /dashboard/orderflow ──────────
 
@@ -886,8 +881,8 @@ function inferBinSize(levels: { price: number }[]): number {
     });
   }, [data, t, viewRef, getTimeAxis]);
 
-  const redrawAll = useCallback(() => {
-    draw();
+  const redrawAll = useCallback((click = false) => {
+    draw(click);
     const t0 = viewRef.current?.t0 ?? data?.from ?? 0;
     const t1 = viewRef.current?.t1 ?? data?.to ?? 0;
     const prev = deltaBaDrawnRef.current;
@@ -900,6 +895,7 @@ function inferBinSize(levels: { price: number }[]): number {
   useEffect(() => { redrawAllRef.current = redrawAll; }, [redrawAll]);
 
   useEffect(() => {
+    deltaBaDrawnRef.current = null;
     redrawAll();
     const onResize = () => {
       // Ширина/высота канваса могли смениться без изменения t0/t1 —
@@ -907,9 +903,20 @@ function inferBinSize(levels: { price: number }[]): number {
       deltaBaDrawnRef.current = null;
       redrawAll();
     };
+    const canvas = candleCanvasRef.current;
+    if (canvas && typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => {
+        const dpr = window.devicePixelRatio || 1;
+        if (canvas.width !== Math.round(canvas.clientWidth * dpr) || canvas.height !== Math.round(canvas.clientHeight * dpr)) {
+          onResize();
+        }
+      });
+      observer.observe(canvas);
+      return () => observer.disconnect();
+    }
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [redrawAll]);
+  }, [redrawAll, theme, fsActive]);
 
   // При смене пары/таймфрейма старый viewRef (масштаб цены/времени) остаётся
   // от прежнего инструмента, пока не придут новые данные — если сбрасывать
@@ -921,23 +928,24 @@ function inferBinSize(levels: { price: number }[]): number {
     if (!chartKey || chartKey === lastResetKeyRef.current) return;
     lastResetKeyRef.current = chartKey;
     viewRef.current = null;
+    hoverRef.current = null;
     historyRef.current = [];
     hasMoreHistoryRef.current = true;
     setHistoryVersion((v) => v + 1);
     redrawAllRef.current();
-  }, [chartKey, viewRef, redrawAllRef]);
+  }, [chartKey, viewRef, hoverRef, redrawAllRef]);
 
   // ─── Render ──────────────────────────────────────────────────────────
 
   return (
-    <div className="px-6 py-5 w-full">
+    <div className="px-2 sm:px-6 py-5 w-full">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <h1 className="text-lg font-semibold flex items-center gap-2">
           <TrendingUp size={18} className="text-accent" />
           {t("fx.title")}
         </h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select
             value={symbol}
             onChange={(e) => setSymbol(e.target.value)}
@@ -992,63 +1000,66 @@ function inferBinSize(levels: { price: number }[]): number {
           // .relative идёт ПОСЛЕ .fixed и выигрывает, поэтому разворот
           // оверлеем (там, где нативный Fullscreen API недоступен — Safari на
           // iPhone) складывал блок в полоску вместо окна на весь экран.
-          className={clsx(fsActive ? "fixed inset-0 z-50 bg-bg p-2" : "relative")}
+          className={clsx("flex flex-col", fsActive ? "fixed inset-0 z-50 bg-bg p-2" : "relative")}
         >
-          {/* Внутри разворачиваемого блока: нативный фуллскрин рисует только
-              его поддерево, снаружи меню было бы не видно. */}
-          {showDrawingEditor && selectedDrawingId && (() => {
-            const d = drawings.find(dd => dd.id === selectedDrawingId);
-            if (!d) return null;
-            return (
-              <DrawingEditor
-                drawing={d}
-                apiBase="/api/forex/drawings"
-                onPatched={(id, p) => setDrawings(prev => prev.map(dd => dd.id === id ? { ...dd, ...p } : dd))}
-                // eslint-disable-next-line react-hooks/refs -- вызывается по клику, не в рендере
-                onDelete={(id) => void deleteDrawingById(id)}
-                onClose={() => { setSelectedDrawingId(null); setShowDrawingEditor(false); }}
-              />
-            );
-          })()}
-          <DrawingToolbar
-            overlay
-            activeTool={activeTool}
-            onSelectTool={setActiveTool}
-            magnet={magnet}
-            onToggleMagnet={() => setMagnet(v => !v)}
-            showDrawings={showDrawings}
-            onToggleShowDrawings={() => setShowDrawings(v => !v)}
-            locked={drawingsLocked}
-            onToggleLocked={() => setDrawingsLocked(v => !v)}
-            canUndoMove={canUndoMove}
-            onUndoMove={handleUndoMove}
-            /* Таймфреймы — только в фуллскрине: в обычном режиме над графиком
-               виден селект в шапке, дублировать его незачем. */
-            timeframes={fsActive ? RANGES : undefined}
-            activeTimeframe={range}
-            onSelectTimeframe={setRange}
-          />
-          <FullscreenButton
-            active={fsActive}
-            onToggle={fsToggle}
-            className="absolute top-1 right-1 z-10"
-          />
-          <canvas
-            ref={candleCanvasRef}
-            className="w-full cursor-crosshair"
-            style={{ height: fsActive ? "100%" : "min(72vh, 720px)" }}
-            onMouseMove={onMove}
-            onMouseLeave={onLeave}
-            onMouseDown={onDown}
-            onMouseUp={onUp}
-            onDoubleClick={onDouble}
-          />
-          {loadingHistory && (
-            <div className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-background/80 px-2 py-1 text-xs text-muted-foreground">
-              <RefreshCw className="h-3 w-3 animate-spin" />
-              {t("fx.loadingHistory")}
-            </div>
-          )}
+          <ChartHeader key={chartKey} ref={readout} symbol={data?.symbol ?? symbol} interval={chartRange}
+            last={tailCandles.at(-1)} showProfile={showVpOverlay} onLeave={onLeave}
+            fullscreen={<FullscreenButton active={fsActive} onToggle={fsToggle}/>}/>
+          <div className={clsx("relative", fsActive && "min-h-0 flex-1")}>
+            {/* Внутри разворачиваемого блока: нативный фуллскрин рисует только
+                его поддерево, снаружи меню было бы не видно. */}
+            {showDrawingEditor && selectedDrawingId && (() => {
+              const d = drawings.find(dd => dd.id === selectedDrawingId);
+              if (!d) return null;
+              return (
+                <DrawingEditor
+                  drawing={d}
+                  apiBase="/api/forex/drawings"
+                  onPatched={(id, p) => setDrawings(prev => prev.map(dd => dd.id === id ? { ...dd, ...p } : dd))}
+                  onDelete={(id) => void deleteDrawingById(id)}
+                  onClose={() => { setSelectedDrawingId(null); setShowDrawingEditor(false); }}
+                />
+              );
+            })()}
+            <DrawingToolbar
+              overlay
+              activeTool={activeTool}
+              onSelectTool={setActiveTool}
+              magnet={magnet}
+              onToggleMagnet={() => setMagnet(v => !v)}
+              showDrawings={showDrawings}
+              onToggleShowDrawings={() => setShowDrawings(v => !v)}
+              locked={drawingsLocked}
+              onToggleLocked={() => setDrawingsLocked(v => !v)}
+              canUndoMove={canUndoMove}
+              onUndoMove={handleUndoMove}
+              /* Таймфреймы — только в фуллскрине: в обычном режиме над графиком
+                 виден селект в шапке, дублировать его незачем. */
+              timeframes={fsActive ? RANGES : undefined}
+              activeTimeframe={range}
+              onSelectTimeframe={setRange}
+            />
+            <canvas
+              ref={candleCanvasRef}
+              aria-label={(data?.symbol ?? symbol) + " · " + chartRange}
+              tabIndex={0}
+              className="w-full cursor-crosshair"
+              style={{ height: fsActive ? "100%" : "min(72vh, 720px)" }}
+              onMouseMove={onMove}
+              onMouseLeave={onLeave}
+              onMouseDown={onDown}
+              onMouseUp={onUp}
+              onClick={onClick}
+              onKeyDown={onKeyDown}
+              onDoubleClick={onDouble}
+            />
+            {loadingHistory && (
+              <div className="absolute left-2 top-2 flex items-center gap-1.5 rounded bg-background/80 px-2 py-1 text-xs text-muted-foreground">
+                <RefreshCw className="h-3 w-3 animate-spin" />
+                {t("fx.loadingHistory")}
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <div className="mt-1 mb-4 text-[11px] text-faint">{t("of.zoomHint")}</div>
@@ -1088,7 +1099,7 @@ function inferBinSize(levels: { price: number }[]): number {
           (двойной контур) и не ставим в общую grid-строку (VolumeProfile и
           ImbalanceHeatmap разной высоты — внутри ImbalanceHeatmap фиксированная
           высота графика, растянутая ячейка grid оставляла бы под ним пустоту). */}
-      <VolumeProfile data={vpData} loading={vpLoading} error={vpError} />
+      <VolumeProfile symbol={symbol} data={vpData} loading={vpLoading} error={vpError} />
       <ImbalanceHeatmap data={imbData} loading={imbLoading} error={imbError} />
       {showDivergence && <DivergenceHistory signals={divSignals} loading={divLoading} error={divError} />}
     </div>

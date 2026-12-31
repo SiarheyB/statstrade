@@ -1,7 +1,7 @@
 import { EXCHANGES, MINUTE, SYMBOLS, INTERVALS, MINUTES, type Panel, type Interval } from "@/lib/depth";
 import { prefString } from "@/lib/chartPrefs";
 import type { Theme } from "@/lib/theme";
-import type { DeltaSeries } from "@/lib/orderflow";
+import type { DeltaSeries, ObHeatmap } from "@/lib/orderflow";
 import { defaults, flowValues, modes, zones } from "./depth/renderDepth";
 
 export const indicators = ["cvd", ...modes, "imbalance", "one", "eight"] as const;
@@ -82,6 +82,23 @@ export function columnBounds(times: number[]): [number, number] {
   const last = times.at(-1) ?? first;
   const half = times.length > 1 ? (last - first) / (2 * (times.length - 1)) : 0.5;
   return [first - half, last + half];
+}
+
+type WallGrid = Pick<ObHeatmap, "times" | "grid" | "priceMin" | "priceMax" | "maxVal" | "midpoints" | "cols" | "bins">;
+
+/** Match the raster's half-open cells and choose the side by bin centre, just as buildOffscreen does. */
+export function wallAt(hm: WallGrid, time: number, price: number, threshold: number) {
+  const [start, end] = columnBounds(hm.times);
+  if (time < start || time >= end || price < hm.priceMin || price >= hm.priceMax || !hm.maxVal) return;
+  const col = Math.floor((time - start) / (end - start) * hm.cols);
+  const step = (hm.priceMax - hm.priceMin) / hm.bins;
+  const bin = Math.floor((price - hm.priceMin) / step);
+  const volume = hm.grid[col]?.[bin];
+  if (!(volume > 0) || volume / hm.maxVal < threshold) return;
+  const mid = hm.midpoints?.[col];
+  const centre = hm.priceMin + (bin + .5) * step;
+  const side = !mid ? undefined : centre < mid ? "bid" as const : "ask" as const;
+  return {volume, side, price:centre};
 }
 
 export function histogram(

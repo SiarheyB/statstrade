@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { columnBounds, histogram, mapPrefs, mapZones, marketSupport, zoneColors } from "../mapModel";
+import { columnBounds, histogram, mapPrefs, mapZones, marketSupport, zoneColors, wallAt } from "../mapModel";
 import { makeStudy, paintProfile, paintStudy, paintZones, profileWidth } from "../renderMap";
 import { zoneSummary } from "../mapCopy";
 import { computePlotLayout, setChartTheme, CHART_COLORS, PADL } from "@/lib/candlestickChart";
@@ -44,6 +44,16 @@ describe("combined map", () => {
   it("projects wall cells to their edges without shifting the first and last half-buckets", () => {
     expect(columnBounds([150, 250, 350])).toEqual([100, 400]);
     expect(columnBounds([150])).toEqual([149.5, 150.5]);
+  });
+  it("uses the displayed bucket, order size threshold and its own midpoint for a limit order", () => {
+    const grid = {times:[150,250], cols:2, bins:2, priceMin:100,priceMax:102,
+      grid:[[10,0],[1,8]], midpoints:[100.9,100.9],maxVal:10};
+    expect(wallAt(grid,100,100.99,.2)).toEqual({volume:10,side:"bid",price:100.5});
+    expect(wallAt(grid,100,100.01,.2)).toEqual({volume:10,side:"bid",price:100.5});
+    expect(wallAt(grid,250,101.2,.2)).toEqual({volume:8,side:"ask",price:101.5});
+    expect(wallAt(grid,250,100.4,.2)).toBeUndefined();
+    expect(wallAt(grid,300,101.1,.2)).toBeUndefined();
+    expect(wallAt(grid,250,102.2,.2)).toBeUndefined();
   });
   it("distinguishes trade counts, signed trades and volume", () => {
     const series = {
