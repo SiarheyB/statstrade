@@ -199,7 +199,17 @@ model ExchangeAccount {
 // затронутые группы (account+symbol+market) — см. lib/analytics/materialize.ts.
 // Раньше /api/stats реконструировал сделки из всех филлов юзера на каждый
 // cache-miss; теперь это обычный индексированный SELECT.
+model MfeHistory {
+  tradeId  String @id
+  trade    Trade  @relation(fields: [tradeId], references: [id], onDelete: Cascade)
+  previous Json
+  status   String @default("pending")
+
+  @@index([status, tradeId])
+}
+
 model Trade {
+  mfeHistory MfeHistory?
   // Стабильный ключ = accountId:symbol:market:entryMs — совпадает с
   // TradeAnnotation.tradeKey, аннотации клеятся по нему.
   id          String          @id

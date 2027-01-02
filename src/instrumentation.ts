@@ -29,6 +29,10 @@ export async function register() {
   // Планировщик тут не подходит: на проде ENABLE_SCHEDULER=false. Порция
   // небольшая — очередь разгребается и заходами на «Аналитику»
   // (см. /api/exit-efficiency).
+  import("./lib/analytics/history")
+    .then(({ refreshHistory }) => refreshHistory())
+    .catch(err => console.error("[mfe-history]", err));
+
   import("./lib/analytics/mfe")
     .then(({ fillMissingMfe }) => fillMissingMfe({ limit: 50 }))
     .then(({ filled, failed, reasons }) => {
