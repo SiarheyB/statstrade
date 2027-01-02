@@ -46,6 +46,7 @@ it("issues a distinct script nonce for every document and forwards it to Next", 
     expect(nonce).not.toBe("ignored");
     const scripts = policy.split("; ").find(line => line.startsWith("script-src"));
     expect(scripts).toContain("'nonce-" + nonce + "'");
+    expect(policy.split("; ").find(line => line.startsWith("style-src"))).toContain("https://accounts.google.com/gsi/style");
     expect(scripts).not.toContain("'unsafe-inline'");
     expect(res.headers.get("x-middleware-request-content-security-policy")).toBe(policy);
     policies.add(policy);
