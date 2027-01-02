@@ -74,6 +74,12 @@ export async function ensureDemoUser(now = Date.now()): Promise<DemoUser> {
     seeding = true;
     try {
       await seedDemoData(account.id, DEMO_EXCHANGE, user.id);
+      // The generic seed helper preserves existing balances and their dates.
+      // Only the shared demo account uses balanceAt as its refresh clock.
+      await prisma.exchangeAccount.update({
+        where: { id: account.id },
+        data: { balanceAt: new Date(now) },
+      });
     } finally {
       seeding = false;
     }
