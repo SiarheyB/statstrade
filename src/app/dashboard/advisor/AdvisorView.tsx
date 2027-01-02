@@ -302,9 +302,9 @@ export default function AdvisorView({ canDownload, version }: { canDownload: boo
 
   return (
     <div className="max-w-4xl mx-auto p-4 md:p-8 space-y-8">
-      <Link href="/dashboard/accounts" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
+      <Link href={canDownload ? "/dashboard/accounts" : "/dashboard"} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
         <ArrowLeft size={16} />
-        {c.back}
+        {canDownload ? c.back : ru ? "К обзору" : "Back to overview"}
       </Link>
 
       <section className="card p-6">
@@ -324,12 +324,11 @@ export default function AdvisorView({ canDownload, version }: { canDownload: boo
           ) : (
             <>
               <span className="text-sm text-muted">{c.registerToDownload}</span>
-              <Link
-                href="/register"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-accent text-white text-sm font-medium hover:opacity-90"
-              >
-                {c.register}
-              </Link>
+              <form action="/api/demo/exit?register=1" method="post">
+                <button type="submit" className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-accent text-white text-sm font-medium hover:opacity-90">
+                  {c.register}
+                </button>
+              </form>
             </>
           )}
           <span className="text-sm text-faint">

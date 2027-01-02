@@ -70,6 +70,9 @@ describe("EconCalAlerts", () => {
 
   it("опрашивает календарь, когда уведомления включены", async () => {
     await mount();
-    expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/econcal?from="));
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("/api/econcal?from="),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
 });

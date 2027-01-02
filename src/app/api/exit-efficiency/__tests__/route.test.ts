@@ -8,11 +8,9 @@ import {
 
 const mocks = vi.hoisted(() => ({
   fillMissingMfe: vi.fn().mockResolvedValue({ picked: 0, filled: 0, failed: 0 }),
-  pendingMfeCount: vi.fn().mockResolvedValue(0),
 }));
 vi.mock("@/lib/analytics/mfe", () => ({
   fillMissingMfe: mocks.fillMissingMfe,
-  pendingMfeCount: mocks.pendingMfeCount,
 }));
 
 import { GET } from "@/app/api/exit-efficiency/route";
@@ -27,7 +25,6 @@ describe("GET /api/exit-efficiency", () => {
     mockPrisma.trade.findMany.mockResolvedValue([]);
     mockPrisma.trade.count.mockResolvedValue(0);
     vi.clearAllMocks();
-    mocks.pendingMfeCount.mockResolvedValue(0);
   });
 
   it("returns 401 when not authenticated", async () => {
@@ -65,7 +62,7 @@ describe("GET /api/exit-efficiency", () => {
     asUser();
     await GET();
     const args = mockPrisma.trade.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({ accountId: { in: ["acc-1"] }, mfeAt: { not: null } });
+    expect(args.where).toEqual({ accountId: { in: ["acc-1"] }, isDemo: false, mfeAt: { not: null } });
     expect(args.orderBy).toEqual({ capturedPct: "asc" });
     expect(args.take).toBe(5);
   });
@@ -81,15 +78,34 @@ describe("GET /api/exit-efficiency", () => {
     asUser();
     // skipped = 0, pending = 7
     mockPrisma.trade.count.mockResolvedValueOnce(0).mockResolvedValueOnce(7);
-    mocks.pendingMfeCount.mockResolvedValue(7);
     const body = await (await GET()).json();
     expect(body.pending).toBe(7);
-    expect(mocks.fillMissingMfe).toHaveBeenCalled();
+    expect(mocks.fillMissingMfe).toHaveBeenCalledWith({ limit: 15, accountIds: ["acc-1"] });
   });
 
   it("returns 500 when prisma fails", async () => {
     asUser();
     mockPrisma.exchangeAccount.findMany.mockRejectedValueOnce(new Error("DB error"));
     expect((await GET()).status).toBe(500);
+  });
+
+  it("uses only the selected account within the authenticated user's list", async () => {
+    asUser();
+    mockPrisma.exchangeAccount.findMany.mockResolvedValue([{ id: "acc-1" }, { id: "acc-2" }]);
+    const get = (id: string) => GET(new Request("https://example.test/api/exit-efficiency?accountId=" + id));
+    expect((await (await get("unrelated")).json()).analyzed).toBe(0);
+    expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+    mockPrisma.trade.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    await get("acc-2");
+    expect(mockPrisma.trade.findMany.mock.calls[0][0].where.accountId.in).toEqual(["acc-2"]);
+    expect(mocks.fillMissingMfe).toHaveBeenCalledWith({ limit: 15, accountIds: ["acc-2"] });
+  });
+
+  it("labels demo-only statistics and never averages them into exchange results", async () => {
+    asUser();
+    const demo = { ...agg[0], isDemo: true, analyzed: 500 };
+    mockPrisma.$queryRaw.mockResolvedValueOnce([demo]).mockResolvedValueOnce([{ ...agg[0], isDemo: false }, demo]);
+    expect(await (await GET()).json()).toMatchObject({ simulated: true, excludesDemo: false, analyzed: 500 });
+    expect(await (await GET()).json()).toMatchObject({ simulated: false, excludesDemo: true, analyzed: 12 });
   });
 });

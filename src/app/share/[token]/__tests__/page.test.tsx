@@ -141,7 +141,8 @@ describe("SharePage (share/[token])", () => {
     });
 
     await renderSharePage();
-    expect(screen.getByText("Живая")).toBeInTheDocument();
+    expect(screen.getByText("mentorPage.defaultTitle")).toBeInTheDocument();
+    expect(screen.queryByText("Живая")).not.toBeInTheDocument();
   });
 
   it("renders the public summary when link is valid", async () => {
@@ -169,7 +170,8 @@ describe("SharePage (share/[token])", () => {
 
     await renderSharePage();
 
-    expect(screen.getByText("My Trading Stats")).toBeInTheDocument();
+    expect(screen.queryByText("My Trading Stats")).not.toBeInTheDocument();
+    expect(mockedFindUnique.mock.calls[0][0].select).not.toHaveProperty("label");
     expect(screen.getByText(/mentorPage\.subtitle/)).toBeInTheDocument();
     expect(screen.getByText("mentorPage.winRate")).toBeInTheDocument();
     // Просадка — это потеря: со знаком минус, а не «+9.5%». Доля прибыльных —

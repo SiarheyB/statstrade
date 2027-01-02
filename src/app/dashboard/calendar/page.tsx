@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDashboardLoad } from "../useDashboardLoad";
+
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { SerializedTrade } from "@/lib/types";
+import { accountLabel } from "@/lib/annotations";
 import { useI18n } from "@/lib/i18n/provider";
 import { Select } from "@/components/Select";
-import { fmtUsd, fmtDate, fmtSymbol } from "@/lib/format";
+import { fmtUsd, fmtSymbol } from "@/lib/format";
 import { zonedParts, zonedDateToUtcMs, tzOffsetForServer, type TimezoneId } from "@/lib/timezone";
 import { buildDisplayRows } from "@/lib/trades/display";
 
@@ -43,7 +46,6 @@ export default function CalendarPage() {
   const loc = locale === "en" ? "en-US" : "ru-RU";
   const [days, setDays] = useState<Map<string, DayStat>>(new Map());
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
-  const [loading, setLoading] = useState(true);
   const [view, setView] = useState<{ y: number; m: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedTrades, setSelectedTrades] = useState<SerializedTrade[]>([]);
@@ -62,8 +64,7 @@ export default function CalendarPage() {
   }, [today, timezone]);
   const v = view ?? defaultView;
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const request = useCallback(async (signal: AbortSignal) => {
     const { start, end } = gridRange(v.y, v.m, timezone);
     const params = new URLSearchParams({
       accountId,
@@ -71,68 +72,48 @@ export default function CalendarPage() {
       to: new Date(end).toISOString(),
       tzOffset: String(tzOffsetForServer(timezone)),
     });
-    const res = await fetch(`/api/calendar?${params}`);
-    if (res.ok) {
-      const d = (await res.json()) as {
-        days: DayStat[];
-        accounts: AccountOption[];
-        latest: string | null;
-      };
-      setDays(new Map(d.days.map((x) => [x.date, x])));
-      setAccounts(d.accounts);
-      if (!jumped.current && d.latest) {
-        jumped.current = true;
-        const [ly, lm] = d.latest.split("-").map(Number);
-        if (ly !== v.y || lm - 1 !== v.m) setView({ y: ly, m: lm - 1 });
-      }
-    }
-    setLoading(false);
-  }, [v.y, v.m, accountId, timezone]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  // Сделки выбранного дня — отдельным запросом по границам локальных суток.
-  // Раньше страница фильтровала их из всей истории, лежавшей в браузере.
-  useEffect(() => {
-    if (!selected) {
-      setSelectedTrades([]);
-      return;
-    }
-    let alive = true;
-    (async () => {
-      const [y, mo, d] = selected.split("-").map(Number);
-      const start = zonedDateToUtcMs(y, mo - 1, d, timezone);
-      const params = new URLSearchParams({
-        accountId,
-        // Агрегат календаря (/api/calendar) считает П&Л по дню без фильтра по
-        // рынку — сюда нужно то же самое, иначе детальный список для дня со
-        // счётом форекс покажет «сделок нет», хотя в ячейке есть П&Л
-        // (market=all по умолчанию — это «только крипта», см. tradeList.ts).
-        market: "everything",
-        from: new Date(start).toISOString(),
-        to: new Date(start + DAY_MS).toISOString(),
-        sort: "exitTime",
-        dir: "asc",
-        pageSize: "200",
-      });
-      const res = await fetch(`/api/trades?${params}`);
-      if (res.ok && alive) {
-        const d2 = (await res.json()) as { trades: SerializedTrade[] };
-        // /api/trades отдаёт КЛАСТЕР целиком: строку-группу И её позиции
-        // (см. lib/analytics/tradeList.ts). В списке дня объединённая сетка
-        // должна занимать ОДНУ строку с агрегатами — иначе она показывалась бы
-        // трижды (группа + две позиции) и не сходилась бы ни со счётчиком
-        // сделок, ни с П&Л ячейки: те участников не считают (groupId IS NULL
-        // в lib/analytics/hourly.ts).
-        setSelectedTrades(buildDisplayRows(d2.trades).map((r) => r.trade));
-      }
-    })();
-    return () => {
-      alive = false;
+    const res = await fetch(`/api/calendar?${params}`, { signal });
+    if (!res.ok) throw Error();
+    const d = (await res.json()) as {
+      days: DayStat[];
+      accounts: AccountOption[];
+      latest: string | null;
     };
+    if (signal.aborted) return;
+    setDays(new Map(d.days.map((x) => [x.date, x])));
+    setAccounts(d.accounts);
+    if (!jumped.current && d.latest) {
+      jumped.current = true;
+      const [ly, lm] = d.latest.split("-").map(Number);
+      if (ly !== v.y || lm - 1 !== v.m) setView({ y: ly, m: lm - 1 });
+    }
+  }, [v.y, v.m, accountId, timezone]);
+  const { loading, failed } = useDashboardLoad(request);
+
+  // Не показываем строки предыдущего дня при смене даты или счёта.
+  const dayRequest = useCallback(async (signal: AbortSignal) => {
+    if (!selected) return;
+    const [y, mo, d] = selected.split("-").map(Number);
+    const start = zonedDateToUtcMs(y, mo - 1, d, timezone);
+    const params = new URLSearchParams({
+      accountId,
+      // Агрегат календаря (/api/calendar) считает П&Л по дню без фильтра по
+      // рынку — сюда нужно то же самое, иначе детальный список для дня со
+      // счётом форекс покажет «сделок нет», хотя в ячейке есть П&Л
+      // (market=all по умолчанию — это «только крипта», см. tradeList.ts).
+      market: "everything",
+      from: new Date(start).toISOString(),
+      to: new Date(start + DAY_MS).toISOString(),
+      sort: "exitTime",
+      dir: "asc",
+      pageSize: "200",
+    });
+    const res = await fetch(`/api/trades?${params}`, { signal });
+    if (!res.ok) throw Error();
+    const d2 = (await res.json()) as { trades: SerializedTrade[] };
+    if (!signal.aborted) setSelectedTrades(buildDisplayRows(d2.trades).map((r) => r.trade));
   }, [selected, accountId, timezone]);
+  const day = useDashboardLoad(dayRequest, { enabled: !!selected });
 
   const weekdays = useMemo(() => {
     const f = new Intl.DateTimeFormat(loc, { weekday: "short", timeZone: "UTC" });
@@ -226,18 +207,18 @@ export default function CalendarPage() {
             <option value="all">{t("dash.allAccounts")}</option>
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.label} ({a.exchange})
+                {accountLabel(a.label, locale)} ({a.exchange})
               </option>
             ))}
           </Select>
           <button onClick={goToday} className="input-base py-1.5 text-sm hover:border-border-strong">
             {t("cal.today")}
           </button>
-          <button onClick={() => shiftMonth(-1)} className="input-base py-1.5 px-2 hover:border-border-strong">
+          <button aria-label={locale === "ru" ? "Предыдущий месяц" : "Previous month"} onClick={() => shiftMonth(-1)} className="input-base py-1.5 px-2 hover:border-border-strong">
             <ChevronLeft size={16} />
           </button>
           <span className="min-w-[10rem] text-center text-sm font-medium capitalize">{monthLabel}</span>
-          <button onClick={() => shiftMonth(1)} className="input-base py-1.5 px-2 hover:border-border-strong">
+          <button aria-label={locale === "ru" ? "Следующий месяц" : "Next month"} onClick={() => shiftMonth(1)} className="input-base py-1.5 px-2 hover:border-border-strong">
             <ChevronRight size={16} />
           </button>
         </div>
@@ -252,7 +233,9 @@ export default function CalendarPage() {
         <Summary label={t("cal.bestDay")} value={fmtUsd(monthStat.best, { sign: true })} tone="profit" />
       </div>
 
-      {loading ? (
+      {failed ? (
+        <div role="alert" className="text-sm text-loss">{t("common.error")}</div>
+      ) : loading ? (
         <div className="text-sm text-faint">{t("common.loading")}</div>
       ) : (
         <div className="card p-4">
@@ -317,9 +300,11 @@ export default function CalendarPage() {
       {selected && (
         <div className="card p-5 mt-5">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="font-medium text-sm">{fmtDate(selected + "T00:00:00Z")}</h3>
+            <h3 className="font-medium text-sm">{new Date(selected + "T00:00:00Z").toLocaleDateString(loc, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" })}</h3>
           </div>
-          {selectedTrades.length === 0 ? (
+          {day.loading || day.failed ? (
+            <div className="text-sm text-faint">{t(day.failed ? "common.error" : "common.loading")}</div>
+          ) : selectedTrades.length === 0 ? (
             <div className="text-sm text-faint">{t("cal.noTrades")}</div>
           ) : (
             <div className="space-y-1">
@@ -328,7 +313,7 @@ export default function CalendarPage() {
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{fmtSymbol(tr.symbol)}</span>
                     <span className={`text-xs px-1.5 py-0.5 rounded ${tr.side === "long" ? "bg-profit/15 text-profit" : "bg-loss/15 text-loss"}`}>
-                      {tr.side === "long" ? "Long" : "Short"}
+                      {t(tr.side === "long" ? "dash.long" : "dash.short")}
                     </span>
                   </div>
                   <span className={`tabular-nums font-medium ${tr.netPnl >= 0 ? "text-profit" : "text-loss"}`}>

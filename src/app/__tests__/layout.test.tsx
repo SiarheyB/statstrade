@@ -8,6 +8,9 @@ import { SEO_PAGES } from "@/lib/seo";
 // render(), we call the async server component directly and assert on the
 // returned React element tree structurally.
 
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-nonce": "test-nonce" }) }));
+vi.mock("@/lib/auth", () => ({ getSession: vi.fn().mockResolvedValue(null) }));
+
 vi.mock("@/lib/i18n/server", () => ({
   getLocale: vi.fn(),
   getTimezone: vi.fn(),

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
-import AuthForm from "@/components/AuthForm";
+import AuthForm, { loginDestination } from "@/components/AuthForm";
 
 const push = vi.fn();
 const refresh = vi.fn();
@@ -19,6 +19,19 @@ vi.mock("@/components/GoogleSignInButton", () => ({
 vi.mock("@/components/TurnstileWidget", () => ({
   default: () => <div data-testid="turnstile" />,
 }));
+
+describe("loginDestination", () => {
+  it.each([
+    ["/dashboard/trades?symbol=BTC", "/dashboard/trades?symbol=BTC"],
+    ["/admin/users", "/admin/users"],
+    ["/login", "/dashboard"],
+    ["/dashboard/../login", "/dashboard"],
+    ["//other.example/dashboard", "/dashboard"],
+    ["https://other.example/admin", "/dashboard"],
+  ])("returns a local destination for %s", (path, expected) => {
+    expect(loginDestination("?next=" + encodeURIComponent(path))).toBe(expected);
+  });
+});
 
 describe("AuthForm", () => {
   beforeEach(() => {

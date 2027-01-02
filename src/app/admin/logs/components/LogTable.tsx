@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n/provider";
 import React, { useState } from 'react';
 
 export interface LogRow {
@@ -17,6 +18,7 @@ export const LogTable: React.FC<{
   loading?: boolean;
   onDelete?: (ids: string[]) => void;
 }> = ({ logs, loading, onDelete }) => {
+  const en = useI18n().locale === "en";
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   // Какая строка раскрыта. Сообщение в таблице обрезано по ширине колонки, а
   // самое важное у ошибок синка — как раз хвост: URL, код и ответ биржи.
@@ -53,7 +55,7 @@ export const LogTable: React.FC<{
   if (loading && logs.length === 0) {
     return (
       <div className="text-center py-8 text-muted">
-        Загрузка логов...
+        {en ? "Loading logs…" : "Загрузка логов..."}
       </div>
     );
   }
@@ -61,7 +63,7 @@ export const LogTable: React.FC<{
   if (logs.length === 0) {
     return (
       <div className="text-center py-8 text-muted">
-        Логи не найдены
+        {en ? "No logs found" : "Логи не найдены"}
       </div>
     );
   }
@@ -71,13 +73,13 @@ export const LogTable: React.FC<{
       {selectedIds.size > 0 && (
         <div className="flex items-center justify-between bg-accent/10 p-3 rounded border border-accent/20">
           <span className="text-accent">
-            Выбрано: {selectedIds.size}
+            {en ? "Selected:" : "Выбрано:"} {selectedIds.size}
           </span>
           <button
             onClick={handleDelete}
             className="px-3 py-1 bg-loss text-white rounded hover:opacity-90 transition-colors"
           >
-            Удалить выбранные
+            {en ? "Delete selected" : "Удалить выбранные"}
           </button>
         </div>
       )}
@@ -95,22 +97,22 @@ export const LogTable: React.FC<{
                 />
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-faint uppercase tracking-wider">
-                Время
+                {en ? "Time" : "Время"}
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-faint uppercase tracking-wider">
-                Уровень
+                {en ? "Level" : "Уровень"}
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-faint uppercase tracking-wider">
-                Модуль
+                {en ? "Module" : "Модуль"}
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-faint uppercase tracking-wider">
-                Аккаунт
+                {en ? "Account" : "Аккаунт"}
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-faint uppercase tracking-wider">
-                Событие
+                {en ? "Event" : "Событие"}
               </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-faint uppercase tracking-wider">
-                Сообщение
+                {en ? "Message" : "Сообщение"}
               </th>
             </tr>
           </thead>
@@ -132,7 +134,7 @@ export const LogTable: React.FC<{
                   />
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-sm text-fg">
-                  {new Date(log.timestamp).toLocaleString('ru-RU')}
+                  {new Date(log.timestamp).toLocaleString(en ? 'en-US' : 'ru-RU')}
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap">
                   <span
@@ -144,7 +146,7 @@ export const LogTable: React.FC<{
                         : 'bg-profit/15 text-profit'
                     }`}
                   >
-                    {log.level}
+                    {en ? log.level : { info: "Информация", warn: "Предупреждение", error: "Ошибка" }[log.level]}
                   </span>
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-sm text-fg">
@@ -164,11 +166,11 @@ export const LogTable: React.FC<{
                 <tr className="bg-surface-2/40">
                   <td colSpan={7} className="px-4 pb-4 pt-0">
                     <div className="rounded-lg border border-border bg-bg p-3">
-                      <div className="text-[11px] uppercase tracking-wide text-faint">Полный текст</div>
+                      <div className="text-[11px] uppercase tracking-wide text-faint">{en ? "Full message" : "Полный текст"}</div>
                       <p className="mt-1 whitespace-pre-wrap break-all font-mono text-xs text-fg">{log.message}</p>
                       {log.details != null && (
                         <>
-                          <div className="mt-3 text-[11px] uppercase tracking-wide text-faint">Детали</div>
+                          <div className="mt-3 text-[11px] uppercase tracking-wide text-faint">{en ? "Details" : "Детали"}</div>
                           <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-muted">
                             {typeof log.details === 'string' ? log.details : JSON.stringify(log.details, null, 2)}
                           </pre>

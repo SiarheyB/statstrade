@@ -3,11 +3,12 @@ import { render } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import VolumeProfile from "@/components/VolumeProfile";
 
+const language = vi.hoisted(() => ({ locale: "en" }));
 vi.mock("@/lib/i18n/provider", () => ({
   useI18n: () => ({
     t: (key: string) => key,
     timezone: "UTC",
-    locale: "en",
+    locale: language.locale,
   }),
 }));
 
@@ -82,6 +83,18 @@ describe("VolumeProfile", () => {
     const { container } = render(<VolumeProfile data={mockProfile} loading={false} error={null} />);
     expect(container.textContent).toContain("VAH");
     expect(container.textContent).toContain("VAL");
+  });
+
+  it.each([
+    ["ru", "Узел высокого объёма", "Зона стоимости"],
+    ["en", "High volume node", "Value Area"],
+  ])("localizes legend titles for %s", (locale, title, area) => {
+    language.locale = locale;
+    const { container, getByText } = render(<VolumeProfile data={mockProfile} loading={false} error={null} />);
+    expect(getByText("HVN").title).toContain(title);
+    expect(getByText(area + " (70%)").title).toContain("70%");
+    if (locale === "en") expect(container.innerHTML).not.toMatch(/[а-яё]/i);
+    language.locale = "en";
   });
 
   it("renders legend", () => {

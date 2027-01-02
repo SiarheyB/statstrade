@@ -14,7 +14,9 @@ import type { MajorCoin } from "@/lib/landingMajors";
 export default function LandingMajors({
   coins,
   t,
+  locale = "ru",
 }: {
+  locale?: string;
   coins: MajorCoin[];
   t: (key: string, vars?: Record<string, string | number>) => string;
 }) {
@@ -28,22 +30,22 @@ export default function LandingMajors({
           сжимать колонки до нечитаемого текста. */}
       <div className="card grid grid-flow-col auto-cols-[minmax(150px,1fr)] overflow-x-auto">
         {coins.map((coin) => (
-          <MajorColumn key={coin.symbol} coin={coin} t={t} />
+          <MajorColumn locale={locale} key={coin.symbol} coin={coin} t={t} />
         ))}
       </div>
     </div>
   );
 }
 
-function fmtPrice(p: number): string {
-  if (p >= 1000) return p.toLocaleString("ru-RU", { maximumFractionDigits: 0 });
+function fmtPrice(p: number, locale: string): string {
+  if (p >= 1000) return p.toLocaleString(locale, { maximumFractionDigits: 0 });
   if (p >= 1) return p.toFixed(2);
   return p.toFixed(3);
 }
 
 function fmtUsdShort(v: number): string {
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}М`;
-  if (v >= 1_000) return `${(v / 1_000).toFixed(0)}К`;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (v >= 1_000) return `${(v / 1_000).toFixed(0)}K`;
   return String(Math.round(v));
 }
 
@@ -56,7 +58,9 @@ function pairLabel(symbol: string): string {
 function MajorColumn({
   coin,
   t,
+  locale = "ru",
 }: {
+  locale?: string;
   coin: MajorCoin;
   t: (key: string, vars?: Record<string, string | number>) => string;
 }) {
@@ -64,7 +68,7 @@ function MajorColumn({
   return (
     <div className="flex flex-col gap-2 border-l border-border p-3 first:border-l-0">
       <span className="text-[13px] font-semibold">{pairLabel(coin.symbol)}</span>
-      <span className="text-[15px] font-bold tabular-nums tracking-tight">${fmtPrice(coin.price)}</span>
+      <span className="text-[15px] font-bold tabular-nums tracking-tight">${fmtPrice(coin.price, locale)}</span>
       <Sparkline candles={coin.candles} wall={coin.wall} />
       <span className={`text-[11.5px] font-semibold tabular-nums ${up ? "text-profit" : "text-loss"}`}>
         {up ? "+" : ""}

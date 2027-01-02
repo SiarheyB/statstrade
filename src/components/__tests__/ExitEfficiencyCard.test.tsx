@@ -84,4 +84,13 @@ describe("ExitEfficiencyCard", () => {
       expect(urls.filter((u) => u.startsWith("/api/exit-efficiency")).length).toBe(before + 1),
     );
   });
+
+  it("labels simulated results, including the count, and requests the selected account", async () => {
+    mockFetch({ enabled: true }, { ...summary, simulated: true, avgCapturedPct: -101 });
+    render(<ExitEfficiencyCard scope={scope} accounts={[]} accountId="acc-1" />);
+    expect(await screen.findByText("an.simulatedCount")).toBeInTheDocument();
+    expect(screen.queryByText("an.exitEfficiencyAnalyzed")).not.toBeInTheDocument();
+    expect(screen.getByText("an.negativeCapture")).toBeInTheDocument();
+    expect(urls).toContain("/api/exit-efficiency?accountId=acc-1");
+  });
 });

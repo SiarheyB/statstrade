@@ -1,7 +1,9 @@
+import { adminLabel } from "@/components/admin/adminLabels";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { isAdminEmail } from "@/lib/admin";
+import { accountLabel } from "@/lib/annotations";
 import { getServerT } from "@/lib/i18n/server";
 import { ArrowLeft, ShieldCheck, KeyRound, Plug } from "lucide-react";
 import UserDetailTabs from "@/components/admin/UserDetailTabs";
@@ -23,6 +25,11 @@ const STATUS_STYLE: Record<string, string> = {
 export default async function AdminUserDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { t, locale } = await getServerT();
+  const actionLabel = (action: string) => {
+    const key = `admin.audit.action.${action}`;
+    const translated = t(key);
+    return translated === key ? action : translated;
+  };
   const nf = locale === "ru" ? "ru-RU" : "en-US";
 
   const user = await prisma.user.findUnique({
@@ -82,7 +89,7 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
             {user.email}
           </h1>
           <p className="mt-1 text-sm text-muted">
-            {user.name ?? t("admin.userDetail.noName")} ·{" "}
+            {locale === "en" && user.email === "demo@tradestats.local" && user.name === "Демо" ? "Demo" : user.name ?? t("admin.userDetail.noName")} ·{" "}
             {t("admin.userDetail.registered", { date: user.createdAt.toLocaleDateString(nf) })}
           </p>
         </div>
@@ -129,7 +136,7 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
                   title={c.accountEmail ?? undefined}
                   className="inline-flex items-center gap-1 text-xs text-profit bg-profit/10 border border-profit/30 rounded px-1.5 py-0.5"
                 >
-                  {CLOUD_PROVIDER_LABELS[c.provider] ?? c.provider}
+                  {locale === "en" && c.provider === "yandex_disk" ? "Yandex Disk" : CLOUD_PROVIDER_LABELS[c.provider] ?? c.provider}
                 </span>
               ))}
             </span>
@@ -169,12 +176,12 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
                 <tr key={a.id} className="border-b border-border/50 last:border-0">
                   <td className="px-5 py-2.5 whitespace-nowrap">
                     <span className="font-medium">{a.exchange}</span>
-                    <span className="text-faint"> · {a.label}</span>
-                    <span className="block text-[11px] text-faint">{a.marketType}</span>
+                    <span className="text-faint"> · {accountLabel(a.label, locale)}</span>
+                    <span className="block text-[11px] text-faint">{adminLabel(locale, a.marketType)}</span>
                   </td>
-                  <td className="px-3 py-2.5 text-muted">{a.source}</td>
+                  <td className="px-3 py-2.5 text-muted">{adminLabel(locale, a.source)}</td>
                   <td className="px-3 py-2.5">
-                    <span className={STATUS_STYLE[a.syncStatus] ?? "text-muted"}>{a.syncStatus}</span>
+                    <span className={STATUS_STYLE[a.syncStatus] ?? "text-muted"}>{adminLabel(locale, a.syncStatus)}</span>
                     {a.syncError && (
                       <span className="block text-[11px] text-loss/80 max-w-[200px] truncate" title={a.syncError}>
                         {a.syncError}
@@ -220,7 +227,7 @@ export default async function AdminUserDetailPage({ params }: { params: Promise<
             {audit.map((a) => (
               <li key={a.id} className="flex items-center justify-between">
                 <span>
-                  <span className="text-muted">{a.actorEmail}</span> — {a.action}
+                  <span className="text-muted">{a.actorEmail}</span> — {actionLabel(a.action)}
                   {a.detail && <span className="text-faint"> ({a.detail})</span>}
                 </span>
                 <span className="text-xs text-faint whitespace-nowrap">{a.createdAt.toLocaleString(nf)}</span>

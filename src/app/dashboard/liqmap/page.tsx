@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardLoad } from "../useDashboardLoad";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import { ChartRuler, type RulerHandle } from "@/components/ChartRuler";
@@ -8,6 +10,7 @@ import SearchSelect from "@/components/SearchSelect";
 import FullscreenButton from "@/components/FullscreenButton";
 import TimeframeRail from "@/components/TimeframeRail";
 import { drawTimeCrosshairTag, fmtCrosshairLabel, drawChartWatermarks, CHART_COLORS, setChartTheme } from "@/lib/candlestickChart";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import { Select } from "@/components/Select";
 import { useTheme } from "@/components/ThemeProvider";
@@ -134,10 +137,8 @@ export default function LiqMapPage() {
   // BTCUSDT 7d, и карта успела бы моргнуть чужими данными.
   const [hydrated, setHydrated] = useState(false);
   const [data, setData] = useState<Resp | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [favorites, setFavorites] = useState<string[]>([]);
-  const [, setFavLoading] = useState(false);
   // Разворот карты на весь экран (та же кнопка на /dashboard/forex и
   // /dashboard/orderflow).
   const { ref: fsRef, active: fsActive, toggle: fsToggle } = useFullscreen<HTMLDivElement>();
@@ -187,22 +188,19 @@ export default function LiqMapPage() {
     })();
   }, []);
 
-  // Fetch favourites when exchange changes.
+  // Ignore a slow response from the previous exchange.
   useEffect(() => {
-    (async () => {
-      setFavLoading(true);
-      try {
-        const res = await fetch(`/api/liqmap/favorites?exchange=${exchange}`);
-        if (res.ok) {
-          const d = await res.json();
-          setFavorites(Array.isArray(d.symbols) ? d.symbols : []);
-        }
-      } catch {
-        // silently ignore
-      } finally {
-        setFavLoading(false);
-      }
-    })();
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch(`/api/liqmap/favorites?exchange=${exchange}`, { signal })
+      .then((res) => res.ok ? res.json() : null)
+      .then((d) => {
+        if (!signal.aborted) setFavorites(Array.isArray(d?.symbols) ? d.symbols : []);
+      })
+      .catch(() => {
+        if (!signal.aborted) setFavorites([]);
+      });
+    return () => controller.abort();
   }, [exchange]);
 
   const toggleFavorite = useCallback(async (sym: string) => {
@@ -228,31 +226,23 @@ export default function LiqMapPage() {
     }
   }, [exchange, favorites]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/liqmap?exchange=${exchange}&symbol=${symbol}&tf=${tf}`);
-      const d = await res.json();
-      if (!res.ok) {
-        setError(d.error ?? "Error");
-        setData(null);
-        return;
-      }
-      offRef.current = null;
-      setData(d);
-      viewRef.current = { x0: DEFAULT_X0, x1: 1, y0: d.heatmap.priceMin, y1: d.heatmap.priceMax };
-    } catch {
-      setError("Network error");
-    } finally {
-      setLoading(false);
+  const request = useCallback(async (signal: AbortSignal) => {
+    const res = await fetch(`/api/liqmap?exchange=${exchange}&symbol=${symbol}&tf=${tf}`, { signal });
+    const d = await res.json();
+    if (signal.aborted) return;
+    setServerError(res.ok ? null : d.error ?? "");
+    if (!res.ok) {
+      setData(null);
+      return;
     }
+    offRef.current = null;
+    setData(d);
+    viewRef.current = { x0: DEFAULT_X0, x1: 1, y0: d.heatmap.priceMin, y1: d.heatmap.priceMax };
   }, [exchange, symbol, tf]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    load();
-  }, [load, hydrated]);
+  const { loading, failed, reload } = useDashboardLoad(request, { enabled: hydrated });
+  const error = loading || (!failed && serverError === null) ? null
+    : failed ? t("auth.networkError")
+    : serverError ? apiMessage(serverError, locale) : t("common.error");
 
   const PADL = 56;
   const PADR = 64;
@@ -617,9 +607,9 @@ export default function LiqMapPage() {
         <div className="card p-6 flex items-start gap-3 border-loss/30">
           <ShieldAlert size={24} className="text-loss shrink-0 mt-0.5" />
           <div>
-            <div className="font-medium text-fg">Доступ запрещён</div>
+            <div className="font-medium text-fg">{locale === "ru" ? "Доступ запрещён" : "Access denied"}</div>
             <p className="mt-1 text-sm text-muted">
-              Раздел «Карта ликвидаций» временно отключён администратором.
+              {apiMessage("Раздел «Карта ликвидаций» временно отключён администратором.", locale)}
             </p>
           </div>
         </div>
@@ -643,7 +633,7 @@ export default function LiqMapPage() {
             <Maximize2 size={14} /> {t("liq.reset")}
           </button>
           <button
-            onClick={load}
+            onClick={() => reload()}
             disabled={loading}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg input-base text-sm hover:border-border-strong disabled:opacity-50"
           >

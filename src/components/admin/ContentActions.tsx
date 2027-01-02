@@ -1,5 +1,6 @@
 "use client";
 
+import { adminError } from "@/components/admin/adminLabels";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
@@ -8,7 +9,7 @@ import { useI18n } from "@/lib/i18n/provider";
 
 export default function ContentActions({ feed }: { feed: "news" | "econcal" }) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -23,7 +24,7 @@ export default function ContentActions({ feed }: { feed: "news" | "econcal" }) {
       });
       const json = await res.json();
       if (!res.ok) {
-        setMsg(json.error ?? t("admin.content.error"));
+        setMsg(adminError(locale, json.error, t("admin.content.error")));
       } else {
         type FeedResult = { added?: number; upserted?: number; error?: string };
         const results: FeedResult[] = json.results ?? [];
@@ -38,7 +39,7 @@ export default function ContentActions({ feed }: { feed: "news" | "econcal" }) {
           failed.length && added === 0
             ? failed[0].error!.slice(0, 120)
             : failed.length
-              ? `+${added}, ошибок: ${failed.length}`
+              ? `+${added}, ${locale === "en" ? "errors" : "ошибок"}: ${failed.length}`
               : `+${added}`,
         );
         router.refresh();

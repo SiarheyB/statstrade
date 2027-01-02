@@ -153,7 +153,9 @@ export default memo(VolumeProfileComponent);
 
 function VolumeProfileChart({ data, base, symbol }: Units & { data: VolumeProfile }) {
   const [heading, setHeading] = useState<HTMLDivElement | null>(null);
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const en = locale === "en";
+  const valuePercent = (data.valueAreaPct * 100).toFixed(0);
 
   // Sort levels by price ascending (Y axis).
   const chartData = useMemo(() => {
@@ -202,7 +204,7 @@ function VolumeProfileChart({ data, base, symbol }: Units & { data: VolumeProfil
           VAL: <span className="text-loss">{fmtP(data.val)}</span>
         </span>
         <span className="text-faint/60" title={(t("of.vpVolHint") as string) || undefined}>
-          Vol: {fmtVal(data.totalVolume)}
+          {en ? "Vol" : "Объём"}: {fmtVal(data.totalVolume)}
         </span>
       </div>
 
@@ -300,21 +302,21 @@ function VolumeProfileChart({ data, base, symbol }: Units & { data: VolumeProfil
 
       {/* Legend */}
       <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-faint">
-        <span className="inline-flex items-center gap-1.5" title="High Volume Node — зона высокого объёма (≥50% от POC), сильный уровень поддержки/сопротивления">
+        <span className="inline-flex items-center gap-1.5" title={en ? "High volume node — at least 50% of peak volume, a potential support or resistance level" : "Узел высокого объёма — не менее 50% максимального объёма, возможная поддержка или сопротивление"}>
           <span className="inline-block h-2 w-2 rounded-sm" style={{ background: HVN_COLOR }} />
           HVN
         </span>
-        <span className="inline-flex items-center gap-1.5" title="Low Volume Node — зона низкого объёма (&lt;20% от POC), цена проходит быстро">
+        <span className="inline-flex items-center gap-1.5" title={en ? "Low volume node — less than 20% of peak volume. Price may move through quickly." : "Узел низкого объёма — менее 20% максимального объёма. Цена может пройти быстро."}>
           <span className="inline-block h-2 w-2 rounded-sm" style={{ background: LVN_COLOR }} />
           LVN
         </span>
-        <span className="inline-flex items-center gap-1.5" title="Point of Control — уровень с максимальным объёмом, сильнейший уровень">
+        <span className="inline-flex items-center gap-1.5" title={en ? "Point of control — the price with the highest volume" : "Уровень максимального объёма"}>
           <span className="inline-block h-2 w-2 rounded-sm" style={{ background: POC_COLOR }} />
           POC
         </span>
-        <span className="inline-flex items-center gap-1.5" title={`Value Area — зона справедливой цены, содержащая ${(data.valueAreaPct * 100).toFixed(0)}% всего объёма`}>
+        <span className="inline-flex items-center gap-1.5" title={en ? `Value area — the price range containing ${valuePercent}% of total volume` : `Зона стоимости — диапазон цен с ${valuePercent}% всего объёма`}>
           <span className="inline-block h-3 w-3 rounded-sm" style={{ background: VA_BG }} />
-          Value Area ({(data.valueAreaPct * 100).toFixed(0)}%)
+          {en ? "Value Area" : "Зона стоимости"} ({valuePercent}%)
         </span>
       </div>
     </div>

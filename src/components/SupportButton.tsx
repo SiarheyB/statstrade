@@ -4,6 +4,7 @@ import { startVisiblePolling } from "@/lib/visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LifeBuoy, X, Send, Plus, ArrowLeft, CheckCircle2 } from "lucide-react";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import clsx from "clsx";
 
@@ -22,7 +23,7 @@ const POLL_MS = 30_000;
 // выбранного тикета. Один вопрос = один тикет; закрытый тикет read-only,
 // новый вопрос — кнопка «Новое обращение».
 export default function SupportButton({ onOpen, collapsed }: { onOpen?: () => void; collapsed?: boolean }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const [hasUnread, setHasUnread] = useState(false);
   const [view, setView] = useState<"list" | "thread" | "new">("list");
@@ -126,7 +127,7 @@ export default function SupportButton({ onOpen, collapsed }: { onOpen?: () => vo
         }
       } else {
         const d = await res.json().catch(() => ({}));
-        setError(d.error ?? t("support.error"));
+        setError(apiMessage(d.error ?? t("support.error"), locale));
       }
     } catch {
       setError(t("support.error"));
@@ -176,7 +177,7 @@ export default function SupportButton({ onOpen, collapsed }: { onOpen?: () => vo
             <div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
               <h2 className="text-lg font-semibold flex items-center gap-2 min-w-0">
                 {view !== "list" ? (
-                  <button onClick={backToList} className="text-faint hover:text-fg shrink-0" aria-label="back">
+                  <button onClick={backToList} className="text-faint hover:text-fg shrink-0" aria-label={locale === "ru" ? "Назад" : "back"}>
                     <ArrowLeft size={18} />
                   </button>
                 ) : (
@@ -186,7 +187,7 @@ export default function SupportButton({ onOpen, collapsed }: { onOpen?: () => vo
                   {view === "list" ? t("support.title") : view === "new" ? t("support.new") : ticket?.subject}
                 </span>
               </h2>
-              <button onClick={close} className="text-faint hover:text-fg shrink-0" aria-label="close">
+              <button onClick={close} className="text-faint hover:text-fg shrink-0" aria-label={locale === "ru" ? "Закрыть" : "close"}>
                 <X size={18} />
               </button>
             </div>

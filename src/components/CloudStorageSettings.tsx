@@ -1,54 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useCloudStatus } from "@/lib/useCloudStatus";
 import { Check, HardDrive } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
-
-type Status = { configured: boolean; connected: boolean; email: string | null };
 
 // Настройки интеграции с Google Drive — используется для загрузки
 // скриншотов сделок (см. колонка «Изображение» в разделе «Сделки»).
 export default function CloudStorageSettings() {
   const { t } = useI18n();
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const [status, setStatus] = useState<Status | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { status, error, busy, disconnect } = useCloudStatus("google-drive");
 
-  async function load() {
-    const res = await fetch("/api/integrations/google-drive");
-    if (res.ok) setStatus(await res.json());
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
-
-  // Редирект после OAuth-callback: ?gdrive=connected|error — очищаем query,
-  // чтобы повторная загрузка страницы не показывала статус снова.
-  useEffect(() => {
-    const gdrive = searchParams.get("gdrive");
-    if (!gdrive) return;
-    if (gdrive === "error") setError(t("trades.image.connectError"));
-    load();
-    router.replace(pathname, { scroll: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
-
-  async function disconnect() {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/integrations/google-drive", { method: "DELETE" });
-      if (res.ok) setStatus((s) => (s ? { ...s, connected: false, email: null } : s));
-    } finally {
-      setBusy(false);
-    }
-  }
-
+  if (!status && error) return <p role="alert" className="text-sm text-loss">{t("settings.gdrive")} · {error}</p>;
   if (!status?.configured) return null;
 
   return (

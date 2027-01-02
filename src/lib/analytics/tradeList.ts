@@ -56,6 +56,7 @@ const SORT_SQL: Record<TradeSort, Prisma.Sql> = {
 };
 
 type Row = {
+  isDemo: boolean;
   id: string;
   symbol: string;
   base: string;
@@ -119,7 +120,7 @@ function sourceRows(accountIds: string[], beKeys: string[]): Prisma.Sql {
            NULL::text AS "accountCurrency", NULL::float8 AS "stopLoss",
            "id" AS "rowId", NULL::text AS "groupId", false AS "isGroup",
            NULL::int AS "memberCount", NULL::float8 AS "stopSpread",
-           NULL::float8 AS "stopMin", NULL::float8 AS "stopMax"
+           NULL::float8 AS "stopMin", NULL::float8 AS "stopMax", "isDemo"
     FROM "Trade"
     WHERE "accountId" IN (${ids})
     UNION ALL
@@ -129,7 +130,7 @@ function sourceRows(accountIds: string[], beKeys: string[]): Prisma.Sql {
            0::float8, 1,
            ${importedResult},
            "rr", "lots", "pips", "swap", "commission", 'forex', "currency", "stopLoss",
-           "id", "groupId", "isGroup", "memberCount", "stopSpread", "stopMin", "stopMax"
+           "id", "groupId", "isGroup", "memberCount", "stopSpread", "stopMin", "stopMax", false
     FROM "ImportedTrade"
     WHERE "accountId" IN (${ids})
   `;
@@ -220,13 +221,15 @@ export async function queryTrades(
   if (filters.result === "win" || filters.result === "loss" || filters.result === "breakeven") {
     where.push(Prisma.sql`t."result" = ${filters.result}`);
   }
+  // Обе таблицы хранят UTC в timestamp без зоны. Prisma передаёт Date как
+  // timestamptz, поэтому нормализуем параметр, сохраняя индекс на exitTime.
   const fromDate = filters.from ? new Date(filters.from) : null;
   const toDate = filters.to ? new Date(filters.to) : null;
   if (fromDate && !Number.isNaN(fromDate.getTime())) {
-    where.push(Prisma.sql`t."exitTime" >= ${fromDate}`);
+    where.push(Prisma.sql`t."exitTime" >= ${fromDate}::timestamptz AT TIME ZONE 'UTC'`);
   }
   if (toDate && !Number.isNaN(toDate.getTime())) {
-    where.push(Prisma.sql`t."exitTime" < ${toDate}`);
+    where.push(Prisma.sql`t."exitTime" < ${toDate}::timestamptz AT TIME ZONE 'UTC'`);
   }
 
   // Фильтры по аннотациям. Конкретное значение → id IN (ключи с этим значением);
@@ -320,6 +323,7 @@ export async function queryTrades(
       | undefined;
     return {
       id: r.id,
+      ...(r.isDemo ? { isDemo: true } : {}),
       symbol: r.symbol,
       base: r.base,
       quote: r.quote,

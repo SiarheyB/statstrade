@@ -10,12 +10,17 @@ import { usePathname } from "next/navigation";
 //  • разрешение экрана и document.referrer.
 // Дубли серверного события отсекаются на приёме (одинаковый путь в одном
 // визите за 5 секунд считается одним просмотром).
+const PAUSE_KEY = "ts_beacon_resume";
+
 export default function TrafficBeacon() {
   const pathname = usePathname();
   const sentPath = useRef<string | null>(null);
 
   useEffect(() => {
     if (!pathname || sentPath.current === pathname) return;
+    try {
+      if (Number(sessionStorage.getItem(PAUSE_KEY)) > Date.now()) return;
+    } catch { /* Хранилище может быть отключено. */ }
     sentPath.current = pathname;
     const body = JSON.stringify({
       path: pathname,
@@ -28,6 +33,11 @@ export default function TrafficBeacon() {
       headers: { "content-type": "application/json" },
       body,
       keepalive: true,
+    }).then((response) => {
+      // Не повторяем запрос и не отправляем новые маячки до конца окна.
+      if (response.status !== 429) return;
+      const seconds = Number(response.headers.get("Retry-After")) || 60;
+      sessionStorage.setItem(PAUSE_KEY, String(Date.now() + seconds * 1000));
     }).catch(() => {
       // блокировщик или офлайн — статистика всё равно посчитана на сервере
     });

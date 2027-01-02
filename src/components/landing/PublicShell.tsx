@@ -23,14 +23,14 @@ export default async function PublicShell({
 
   return (
     <div className="flex flex-col min-h-screen">
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-border glass-panel">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-1 px-2 sm:gap-2 lg:px-6 py-4 border-b border-border glass-panel">
         <Link href="/" className="flex items-center gap-2 font-semibold text-base sm:text-lg">
           <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
             <BarChart3 size={18} />
           </span>
-          TradeStats
+          <span className="sr-only min-[460px]:not-sr-only sm:max-lg:sr-only">TradeStats</span>
         </Link>
-        <nav className="flex flex-nowrap items-center gap-2 sm:gap-3 text-sm whitespace-nowrap">
+        <nav className="flex min-w-0 flex-wrap items-center justify-end gap-1 lg:gap-3 text-sm whitespace-nowrap">
           <Link href="/" className="hidden sm:block px-2 py-1.5 text-muted hover:text-fg transition">
             {t("landing.nav.home")}
           </Link>
@@ -46,7 +46,7 @@ export default async function PublicShell({
           <ThemeToggle compact />
           <LocaleMenu />
           {session ? (
-            <Link href="/dashboard" className="px-3 sm:px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition">
+            <Link href="/dashboard" className="px-2 sm:px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition">
               {t("nav.overview")}
             </Link>
           ) : (
@@ -54,7 +54,7 @@ export default async function PublicShell({
               <Link href="/login" className="hidden sm:block px-3 py-1.5 text-muted hover:text-fg transition">
                 {t("landing.signIn")}
               </Link>
-              <Link href="/register" className="px-3 sm:px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition">
+              <Link href="/register" className="px-2 sm:px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition">
                 {t("landing.start")}
               </Link>
             </>
@@ -62,7 +62,7 @@ export default async function PublicShell({
         </nav>
       </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-6 py-6">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-6 py-6">
         <h1 className="sr-only">{title}</h1>
         {children}
       </main>

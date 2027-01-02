@@ -3,6 +3,7 @@ import type { TradeSide, TradeResult } from "./analytics/types";
 
 // Trade as serialized over the API (Dates become ISO strings).
 export type SerializedTrade = {
+  isDemo?: boolean;
   id: string;
   symbol: string;
   base: string;

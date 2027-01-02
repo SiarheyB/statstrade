@@ -4,6 +4,7 @@
 // фидов, скорость наполнения, live-превью стакана) и настройки (пороги
 // «только крупные лимитки», ручная очистка) шли подряд — чтобы попасть в
 // настройки, приходилось прокручивать статус целиком. Разделены по вкладкам.
+import { useI18n } from "@/lib/i18n/provider";
 import { useState } from "react";
 import { Activity, SlidersHorizontal, ShieldCheck } from "lucide-react";
 import AdminCollector from "@/components/AdminCollector";
@@ -11,20 +12,22 @@ import AdminCollectorConfig from "@/components/AdminCollectorConfig";
 import FeatureAccessToggle from "@/components/admin/FeatureAccessToggle";
 
 const TABS = [
-  { id: "overview", label: "Обзор", Icon: Activity },
-  { id: "settings", label: "Настройки", Icon: SlidersHorizontal },
-  { id: "access", label: "Доступ", Icon: ShieldCheck },
+  { id: "overview", english: "Overview", label: "Обзор", Icon: Activity },
+  { id: "settings", english: "Settings", label: "Настройки", Icon: SlidersHorizontal },
+  { id: "access", english: "Access", label: "Доступ", Icon: ShieldCheck },
 ] as const;
 
 type Tab = (typeof TABS)[number]["id"];
 
 export default function AdminCollectorTabs() {
+  const { locale } = useI18n();
+  const en = locale === "en";
   const [tab, setTab] = useState<Tab>("overview");
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-1 card p-1 w-fit">
-        {TABS.map(({ id, label, Icon }) => (
+        {TABS.map(({ id, label, english, Icon }) => (
           <button
             key={id}
             type="button"
@@ -34,14 +37,14 @@ export default function AdminCollectorTabs() {
             }`}
           >
             <Icon size={14} />
-            {label}
+            {en ? english : label}
           </button>
         ))}
       </div>
 
       {tab === "overview" && <AdminCollector />}
       {tab === "settings" && <AdminCollectorConfig />}
-      {tab === "access" && <FeatureAccessToggle featureKey="orderflow" />}
+      {tab === "access" && <FeatureAccessToggle featureKey="orderflow" locale={locale} />}
     </div>
   );
 }

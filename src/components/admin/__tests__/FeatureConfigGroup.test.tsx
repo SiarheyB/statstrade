@@ -50,7 +50,7 @@ describe('FeatureConfigGroup', () => {
     render(<FeatureConfigGroup keys={['exitEfficiency']} />);
 
     await waitFor(() => {
-      expect(screen.getByText('Exit efficiency')).toBeInTheDocument();
+      expect(screen.getByText('Эффективность выхода (MFE/MAE)')).toBeInTheDocument();
     });
     expect(screen.queryByText('Forex hidden')).not.toBeInTheDocument();
     expect(screen.getByText('Сейчас включено — видно всем пользователям.')).toBeInTheDocument();
@@ -68,7 +68,7 @@ describe('FeatureConfigGroup', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<FeatureConfigGroup keys={['exitEfficiency']} />);
-    await waitFor(() => expect(screen.getByText('Exit efficiency')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Эффективность выхода (MFE/MAE)')).toBeInTheDocument());
 
     fireEvent.click(screen.getAllByRole('switch')[0]);
 
@@ -93,7 +93,7 @@ describe('FeatureConfigGroup', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<FeatureConfigGroup keys={['exitEfficiency']} />);
-    await waitFor(() => expect(screen.getByText('Exit efficiency')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Эффективность выхода (MFE/MAE)')).toBeInTheDocument());
 
     const input = screen.getByDisplayValue('50');
     fireEvent.change(input, { target: { value: '75' } });

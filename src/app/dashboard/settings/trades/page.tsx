@@ -1,33 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useDashboardLoad } from "../../useDashboardLoad";
+import { useCallback, useState } from "react";
 import { Plus, X, Save, Check } from "lucide-react";
+import { annotationLabel } from "@/lib/annotations";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 
 export default function TradeSettingsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [entryPoints, setEntryPoints] = useState<string[]>([]);
   const [entryTypes, setEntryTypes] = useState<string[]>([]);
   const [mistakes, setMistakes] = useState<string[]>([]);
   const [patterns, setPatterns] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      const res = await fetch("/api/settings");
-      if (res.ok) {
-        const d = await res.json();
-        setEntryPoints(d.entryPointOptions);
-        setEntryTypes(d.entryTypeOptions);
-        setMistakes(d.mistakeOptions);
-        setPatterns(d.patternOptions);
-      }
-      setLoading(false);
-    })();
+  const request = useCallback(async (signal: AbortSignal) => {
+    const res = await fetch("/api/settings", { signal });
+    if (!res.ok) throw Error();
+    const d = await res.json();
+    if (signal.aborted) return;
+    setEntryPoints(d.entryPointOptions);
+    setEntryTypes(d.entryTypeOptions);
+    setMistakes(d.mistakeOptions);
+    setPatterns(d.patternOptions);
   }, []);
+  const { loading, failed } = useDashboardLoad(request);
 
   async function save() {
     setSaving(true);
@@ -55,6 +55,8 @@ export default function TradeSettingsPage() {
       setPatterns(d.patternOptions);
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
+    } catch {
+      setError(t("auth.networkError"));
     } finally {
       setSaving(false);
     }
@@ -67,7 +69,9 @@ export default function TradeSettingsPage() {
         <p className="text-sm text-muted">{t("settings.subtitle")}</p>
       </div>
 
-      {loading ? (
+      {failed ? (
+        <div role="alert" className="text-sm text-loss">{t("common.error")}</div>
+      ) : loading ? (
         <div className="text-sm text-faint">{t("common.loading")}</div>
       ) : (
         <div className="space-y-5">
@@ -99,7 +103,7 @@ export default function TradeSettingsPage() {
 
           {error && (
             <div className="text-sm text-loss bg-loss/10 border border-loss/30 rounded-lg px-3 py-2">
-              {error}
+              {apiMessage(error, locale)}
             </div>
           )}
 
@@ -128,12 +132,12 @@ function ListEditor({
   items: string[];
   onChange: (items: string[]) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [draft, setDraft] = useState("");
 
   function add() {
     const v = draft.trim();
-    if (!v || items.includes(v)) {
+    if (!v || items.some((item) => annotationLabel(item, locale) === annotationLabel(v, locale))) {
       setDraft("");
       return;
     }
@@ -155,8 +159,9 @@ function ListEditor({
             key={item}
             className="inline-flex items-center gap-1.5 rounded-lg bg-surface-2 border border-border px-2.5 py-1 text-sm"
           >
-            {item}
+            {annotationLabel(item, locale)}
             <button
+              aria-label={`${locale === "ru" ? "Удалить" : "Remove"} ${annotationLabel(item, locale)}`}
               onClick={() => onChange(items.filter((_, idx) => idx !== i))}
               className="text-faint hover:text-loss"
             >
@@ -178,10 +183,12 @@ function ListEditor({
               add();
             }
           }}
+          aria-label={title}
           placeholder={t("settings.addValue")}
         />
         <button
           onClick={add}
+          aria-label={`${locale === "ru" ? "Добавить" : "Add"} · ${title}`}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg input-base hover:border-border-strong"
         >
           <Plus size={15} />

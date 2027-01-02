@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useDashboardLoad } from "../useDashboardLoad";
+
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -20,8 +22,10 @@ import {
   ChevronRight,
   Undo2,
 } from "lucide-react";
-import { fmtDate, fmtUsd } from "@/lib/format";
+import { fmtDate, fmtMoney } from "@/lib/format";
 import { Term } from "@/components/Term";
+import { accountLabel } from "@/lib/annotations";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import { Select } from "@/components/Select";
 import { useSync, type ImportProg } from "@/components/SyncProvider";
@@ -98,38 +102,24 @@ const ACCOUNT_CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CHF", "AUD", "CAD"];
 const isMtSource = (s: string) => s === "mt4" || s === "mt5";
 
 export default function AccountsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // Exchange syncing is driven by the dashboard-level SyncProvider so a running
   // scan survives navigation between dashboard pages.
   const { progress, syncing, importing, importReport, completedAt, notice, setNotice, syncAccount } =
     useSync();
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [tokenFor, setTokenFor] = useState<Account | null>(null);
 
-  const loadId = useRef(0);
-  const load = useCallback(async () => {
-    const id = ++loadId.current;
-    setLoading(true);
-    // ?counts=1 — только эта страница показывает число филлов и импортированных
-    // сделок; остальным потребителям /api/accounts они не нужны, а это два
-    // COUNT(*) на каждый счёт (см. роут).
-    try {
-      const res = await fetch("/api/accounts?counts=1");
-      if (!res.ok) return;
-      const rows = await res.json();
-      if (id === loadId.current) setAccounts(rows);
-    } finally {
-      if (id === loadId.current) setLoading(false);
-    }
+  const request = useCallback(async (signal: AbortSignal) => {
+    // Только эта страница запрашивает счётчики сделок.
+    const res = await fetch("/api/accounts?counts=1", { signal });
+    if (!res.ok) throw Error();
+    const rows = await res.json();
+    if (!signal.aborted) setAccounts(rows);
   }, []);
-
-  // Один запрос при открытии, даже если синхронизация завершилась до него.
-  useEffect(() => {
-    void load();
-  }, [completedAt, load]);
+  const { loading, failed, reload: load } = useDashboardLoad(request, { revision: completedAt });
 
   function marketLabel(m: string): string {
     if (m === "spot") return t("acc.market.spot");
@@ -243,14 +233,16 @@ export default function AccountsPage() {
 
       {notice && (
         <div className="card p-3 mb-5 text-sm flex items-center justify-between gap-3">
-          <span>{notice}</span>
-          <button onClick={() => setNotice(null)} className="text-faint hover:text-fg">
+          <span>{apiMessage(notice, locale)}</span>
+          <button aria-label={t("common.close")} onClick={() => setNotice(null)} className="text-faint hover:text-fg">
             <X size={16} />
           </button>
         </div>
       )}
 
-      {loading ? (
+      {failed ? (
+        <div role="alert" className="text-sm text-loss">{t("common.error")}</div>
+      ) : loading ? (
         <div className="text-sm text-faint">{t("common.loading")}</div>
       ) : accounts.length === 0 ? (
         <div className="card p-10 text-center">
@@ -271,10 +263,10 @@ export default function AccountsPage() {
                   <ExchangeBadge exchange={a.exchange} />
                   <div>
                     <div className="font-medium flex items-center gap-2">
-                      {a.label}
+                      {accountLabel(a.label, locale)}
                       {a.demoTrading && (
                         <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-warn/15 text-warn">
-                          demo
+                          {t("acc.demo")}
                         </span>
                       )}
                       <StatusPill status={a.syncStatus} />
@@ -476,6 +468,18 @@ export default function AccountsPage() {
   );
 }
 
+// Поддерживаем два формата из стандартных инструкций. Текст администратора
+// остаётся текстом, ссылки разрешены только на страницу API выбранной биржи.
+function ExchangeGuide({ text, exchange }: { text: string; exchange: string }) {
+  const docs = isExchangeId(exchange) ? SUPPORTED_EXCHANGES[exchange].docsUrl : null;
+  return text.split(/(\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https:\/\/[^)\s]+\))/g).map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    const link = /^\[([^\]]+)\]\((https:\/\/[^)]+)\)$/.exec(part);
+    if (!link || link[2] !== docs) return part;
+    return <a key={i} href={docs} target="_blank" rel="noopener noreferrer" className="text-accent underline">{link[1]}</a>;
+  });
+}
+
 function AccountForm({
   onClose,
   onCreated,
@@ -483,10 +487,11 @@ function AccountForm({
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [ccxtOpts, setCcxtOpts] = useState<ExchangeOpt[]>(FALLBACK_CCXT);
   const [exchange, setExchange] = useState("binance");
-  const [guideMap, setGuideMap] = useState<Record<string, string> | null>(null);
+  const [guides, setGuides] = useState<{ locale: string; text: Record<string, string> } | null>(null);
+  const guideMap = guides?.locale === locale ? guides.text : null;
   const [label, setLabel] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -529,12 +534,12 @@ function AccountForm({
       const res = await fetch("/api/exchange-guides");
       if (!res.ok || !alive) return;
       const d = await res.json();
-      if (d.guides && alive) setGuideMap(d.guides);
+      if (d.guides && alive) setGuides({ locale, text: d.guides });
     })();
     return () => {
       alive = false;
     };
-  }, []);
+  }, [locale]);
 
   const isMt = isMtSource(exchange);
   const needsPassphrase = EXCHANGES.find((e) => e.id === exchange)?.needsPassphrase;
@@ -639,6 +644,8 @@ function AccountForm({
         return;
       }
       onCreated();
+    } catch {
+      setError(t("auth.networkError"));
     } finally {
       setSaving(false);
     }
@@ -649,10 +656,10 @@ function AccountForm({
       className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50"
       onClick={onClose}
     >
-      <div className="card w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+      <div className="card w-full max-w-md max-h-[90dvh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">{t("acc.form.title")}</h2>
-          <button onClick={onClose} className="text-faint hover:text-fg">
+          <button onClick={onClose} aria-label={t("common.close")} className="text-faint hover:text-fg">
             <X size={18} />
           </button>
         </div>
@@ -673,8 +680,8 @@ function AccountForm({
             {/* Показываем гайд подключения, если выбран CCXT-обменник */}
             {!isMt && guideMap?.[exchange] && (
               <div className="mt-2 rounded-lg bg-surface-2/40 border border-border px-3 py-2.5 text-xs text-muted whitespace-pre-wrap leading-relaxed">
-                <div className="font-medium text-fg mb-1">Как настроить API ключ:</div>
-                {guideMap[exchange]}
+                <div className="font-medium text-fg mb-1">{t("acc.form.guideTitle")}</div>
+                <ExchangeGuide exchange={exchange} text={guideMap[exchange]} />
               </div>
             )}
           </div>
@@ -738,13 +745,13 @@ function AccountForm({
                   <div>
                     {t("acc.mt.previewNet")}{" "}
                     <span className={preview.netTotal >= 0 ? "text-profit" : "text-loss"}>
-                      {fmtUsd(preview.netTotal, { sign: true })} {accountCurrency}
+                      {fmtMoney(preview.netTotal, { sign: true })} {accountCurrency}
                     </span>
                   </div>
                   {preview.deposit != null && (
                     <div>
                       {t("acc.mt.previewDeposit")}{" "}
-                      <span className="text-fg">{fmtUsd(preview.deposit)} {accountCurrency}</span>
+                      <span className="text-fg">{fmtMoney(preview.deposit)} {accountCurrency}</span>
                     </div>
                   )}
                   <div className="text-faint truncate">{preview.symbols.join(", ")}</div>
@@ -777,10 +784,10 @@ function AccountForm({
                 </label>
               )}
               <div>
-                <label className="block text-xs text-muted mb-1">
-                  <Term name="API Key">API Key</Term>
+                <label htmlFor="account-apiKey" className="block text-xs text-muted mb-1">
+                  <Term name="API Key">{locale === "ru" ? "Ключ API" : "API Key"}</Term>
                 </label>
-                <input
+                <input id="account-apiKey"
                   className="input-base w-full font-mono text-xs"
                   maxLength={256}
                   value={apiKey}
@@ -790,10 +797,10 @@ function AccountForm({
                 />
               </div>
               <div>
-                <label className="block text-xs text-muted mb-1">
-                  <Term name="API Secret">API Secret</Term>
+                <label htmlFor="account-apiSecret" className="block text-xs text-muted mb-1">
+                  <Term name="API Secret">{locale === "ru" ? "Секретный ключ API" : "API Secret"}</Term>
                 </label>
-                <input
+                <input id="account-apiSecret"
                   type="password"
                   className="input-base w-full font-mono text-xs"
                   maxLength={256}
@@ -806,10 +813,10 @@ function AccountForm({
               <p className="text-xs text-faint">{t("acc.form.ipHint")}</p>
               {needsPassphrase && (
                 <div>
-                  <label className="block text-xs text-muted mb-1">
-                    <Term name="Passphrase">Passphrase</Term>
+                  <label htmlFor="account-passphrase" className="block text-xs text-muted mb-1">
+                    <Term name="Passphrase">{locale === "ru" ? "Кодовая фраза" : "Passphrase"}</Term>
                   </label>
-                  <input
+                  <input id="account-passphrase"
                     type="password"
                     className="input-base w-full font-mono text-xs"
                     maxLength={128}
@@ -825,7 +832,7 @@ function AccountForm({
 
           {error && (
             <div className="text-sm text-loss bg-loss/10 border border-loss/30 rounded-lg px-3 py-2">
-              {error}
+              {apiMessage(error, locale)}
             </div>
           )}
 
@@ -851,7 +858,7 @@ function AccountForm({
 // Токен для советника TradeGridPanel: выдаётся/перевыпускается и отзывается
 // здесь, показывается один раз (в базе только sha256, см. lib/mt/push.ts).
 function PushTokenModal({ account, onClose }: { account: Account; onClose: () => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [token, setToken] = useState<string | null>(null);
   const [connected, setConnected] = useState(!!account.pushConnected);
   const [busy, setBusy] = useState(false);
@@ -904,14 +911,14 @@ function PushTokenModal({ account, onClose }: { account: Account; onClose: () =>
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50" onClick={onClose}>
-      <div className="card w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+      <div className="card w-full max-w-md max-h-[90dvh] overflow-y-auto p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-lg font-semibold">{t("acc.push.title")}</h2>
           <button onClick={onClose} className="text-faint hover:text-fg" aria-label={t("acc.push.done")}>
             <X size={18} />
           </button>
         </div>
-        <p className="text-sm text-muted mb-1">{account.label}</p>
+        <p className="text-sm text-muted mb-1">{accountLabel(account.label, locale)}</p>
         <p className="text-sm text-muted mb-3">{t("acc.push.hint")}</p>
         <Link
           href="/dashboard/advisor"
@@ -948,7 +955,7 @@ function PushTokenModal({ account, onClose }: { account: Account; onClose: () =>
           <li>{t("acc.push.step3")}</li>
         </ol>
 
-        {error && <p className="text-sm text-loss mt-3">{error}</p>}
+        {error && <p className="text-sm text-loss mt-3">{apiMessage(error, locale)}</p>}
 
         <div className="flex items-center justify-between mt-5">
           {connected ? (
@@ -1081,12 +1088,10 @@ function PermissionErrorBanner({
         <AlertTriangle size={14} className="text-warn shrink-0 mt-0.5" />
         <div className="min-w-0">
           <p className="font-medium text-warn">
-            Ошибка прав доступа API-ключа {exchangeName}
+            {t("acc.permissionError.title", { name: exchangeName })}
           </p>
           <p className="text-muted mt-0.5">
-            Скорее всего у API-ключa {exchangeName} недостаточно разрешений.
-            Убедитесь, что ключ создан с правами <strong>«Read Only»</strong> и
-            имеет доступ к истории сделок.
+            {t("acc.permissionError.body", { name: exchangeName })}
           </p>
           {docsUrl && (
             <a
@@ -1095,12 +1100,12 @@ function PermissionErrorBanner({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 mt-1.5 text-accent hover:text-accent/80 underline underline-offset-2"
             >
-              Открыть страницу управления API ключами {exchangeName}
+              {t("acc.ipError.link", { name: exchangeName })}
             </a>
           )}
           <details className="mt-1.5">
             <summary className="cursor-pointer text-faint hover:text-muted text-[11px]">
-              Техническая информация
+              {t("acc.ipError.tech")}
             </summary>
             <p className="mt-1 text-faint text-[11px] font-mono break-all">{error}</p>
           </details>

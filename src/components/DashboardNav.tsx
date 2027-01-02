@@ -130,7 +130,7 @@ export default function DashboardNav({
   disabledFeatures?: string[];
 }) {
   const pathname = usePathname();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [open, setOpen] = useState(() => isSettingsRoute(pathname));
   const [newsOpen, setNewsOpen] = useState(() => isNewsRoute(pathname));
   const [serviceOpen, setServiceOpen] = useState(() => isServiceRoute(pathname));
@@ -192,12 +192,12 @@ export default function DashboardNav({
         <button
           onClick={toggle}
           className={clsx("hidden md:block p-1.5 text-muted hover:text-fg transition shrink-0", collapsed && "order-first")}
-          aria-label={collapsed ? "expand sidebar" : "collapse sidebar"}
+          aria-label={locale === "ru" ? (collapsed ? "Развернуть боковую панель" : "Свернуть боковую панель") : (collapsed ? "expand sidebar" : "collapse sidebar")}
         >
           {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={16} />}
         </button>
         {mobileOpen && (
-          <button onClick={onNavigate} className="md:hidden p-1.5 text-faint hover:text-fg" aria-label="close menu">
+          <button onClick={onNavigate} className="md:hidden p-1.5 text-faint hover:text-fg" aria-label={locale === "ru" ? "Закрыть меню" : "close menu"}>
             <X size={18} />
           </button>
         )}
@@ -396,7 +396,7 @@ export default function DashboardNav({
         <button
           onClick={() => setMobileOpen(true)}
           className="p-1.5 -ml-1.5 text-muted hover:text-fg"
-          aria-label="menu"
+          aria-label={locale === "ru" ? "Меню" : "menu"}
           aria-expanded={mobileOpen}
           aria-controls="dashboard-sidebar"
         >

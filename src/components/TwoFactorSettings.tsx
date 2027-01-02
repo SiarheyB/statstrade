@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import { ShieldCheck, ShieldOff, Check, Copy } from "lucide-react";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 
 type Setup = { secret: string; otpauth: string; qr: string };
 
 export default function TwoFactorSettings() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [mode, setMode] = useState<"idle" | "setup" | "disable">("idle");
   const [setup, setSetup] = useState<Setup | null>(null);
@@ -39,7 +40,7 @@ export default function TwoFactorSettings() {
       const res = await fetch("/api/auth/2fa/setup", { method: "POST" });
       const d = await res.json();
       if (!res.ok) {
-        setError(d.error ?? t("settings.saveError"));
+        setError(apiMessage(d.error ?? t("settings.saveError"), locale));
         return;
       }
       setSetup(d);
@@ -60,7 +61,7 @@ export default function TwoFactorSettings() {
       });
       const d = await res.json();
       if (!res.ok) {
-        setError(d.error ?? t("settings.saveError"));
+        setError(apiMessage(d.error ?? t("settings.saveError"), locale));
         return;
       }
       setEnabled(true);
@@ -81,7 +82,7 @@ export default function TwoFactorSettings() {
       });
       const d = await res.json();
       if (!res.ok) {
-        setError(d.error ?? t("settings.saveError"));
+        setError(apiMessage(d.error ?? t("settings.saveError"), locale));
         return;
       }
       setEnabled(false);

@@ -3,6 +3,9 @@ import { render, screen, waitFor } from "@testing-library/react";
 import AdminRecommendations from "@/components/AdminRecommendations";
 import { setFormatLocale, setFormatTimezone } from "@/lib/format";
 
+const language = vi.hoisted(() => ({ locale: "ru" }));
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => language }));
+
 type Progress = Record<string, unknown>;
 
 function status(progress: Progress, overrides: Record<string, unknown> = {}) {
@@ -63,7 +66,32 @@ describe("AdminRecommendations", () => {
   });
 
   afterEach(() => {
+    language.locale = "ru";
     vi.unstubAllGlobals();
+  });
+
+  it("localizes the scan, rejection reasons and feature help in English", async () => {
+    language.locale = "en";
+    setFormatLocale("en");
+    const snapshot = status({
+      ...idleProgress,
+      phase: "done",
+      candleScan: { done: 0, total: 0, skippedReason: "таймаут ожидания коллектора" },
+      result: { symbolsScanned: 5, levelsWritten: 1, neutralSkipped: 0, candidates: 1, rejected: { blocked_path: 4 } },
+    });
+    const features = [{
+      key: "tradeRecommendations",
+      fieldHelp: { maxDistanceAtr: "Дистанция", minFalseBreakoutAgeDays: "Возраст" },
+      value: { enabled: true, maxDistanceAtr: 1.5, minFalseBreakoutAgeDays: 15 },
+    }];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: true, json: async () => url.endsWith("/features") ? { features } : snapshot,
+    })));
+    const { container } = render(<AdminRecommendations />);
+    expect(await screen.findByLabelText("Minimum level age (days)")).toHaveValue(15);
+    expect(await screen.findByText(/other levels block the path: 4/)).toBeInTheDocument();
+    expect(screen.getByText(/collector request timed out/)).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(/[а-яё]/i);
   });
 
   it("shows long/short counts and no neutral bucket", async () => {

@@ -251,7 +251,7 @@ describe("AccountsPage", () => {
 
     render(<AccountsPage />);
     await screen.findByText("My Binance");
-    expect(await screen.findByText(/Ошибка прав доступа API-ключа/)).toBeInTheDocument();
+    expect(await screen.findByText(/acc\.permissionError\.title/)).toBeInTheDocument();
   });
 
   it("ошибка привязки к IP (Bybit 10010) не выдаётся за ошибку прав", async () => {
@@ -269,7 +269,7 @@ describe("AccountsPage", () => {
     await screen.findByText("My Binance");
     expect(await screen.findByText(/acc.ipError.title/)).toBeInTheDocument();
     expect(screen.getByText(/acc.ipError.body/)).toBeInTheDocument();
-    expect(screen.queryByText(/Ошибка прав доступа API-ключа/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/acc\.permissionError\.title/)).not.toBeInTheDocument();
   });
 
   it("shows plain error text for non-permission sync errors", async () => {

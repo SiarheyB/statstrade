@@ -3,6 +3,9 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import AdminForexConfig from "@/components/AdminForexConfig";
 
+const language = vi.hoisted(() => ({ locale: "ru" }));
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => language }));
+
 const mockFetch = vi.fn();
 global.fetch = mockFetch as any;
 global.confirm = vi.fn(() => true) as any;
@@ -68,9 +71,22 @@ function setupFetch(opts: { items?: any[]; features?: any[] } = {}) {
 
 describe("AdminForexConfig", () => {
   beforeEach(() => {
+    language.locale = "ru";
     mockFetch.mockReset();
     (global.confirm as any).mockReset?.();
     (global.confirm as any).mockReturnValue?.(true);
+  });
+
+  it("uses English access descriptions, preset labels and confirmation text", async () => {
+    language.locale = "en";
+    setupFetch();
+    const { container } = render(<AdminForexConfig />);
+    expect(await screen.findByText("Access for regular users")).toBeInTheDocument();
+    expect(await screen.findByText("EUR/USD")).toBeInTheDocument();
+    vi.mocked(global.confirm).mockReturnValueOnce(false);
+    fireEvent.click(screen.getByText("Delete first month"));
+    expect(global.confirm).toHaveBeenCalledWith(expect.stringMatching(/Delete all forex candles older than/));
+    expect(container.innerHTML).not.toMatch(/[а-яё]/i);
   });
 
   it("renders access toggles from feature config", async () => {
@@ -209,6 +225,19 @@ describe("AdminForexConfig", () => {
       expect(call).toBeTruthy();
     });
     await waitFor(() => expect(screen.getByText(/Удалено свечей: 12/)).toBeInTheDocument());
+  });
+
+  it("shows English validation for the API’s Russian symbol format error", async () => {
+    language.locale = "en";
+    setupFetch();
+    render(<AdminForexConfig />);
+    await screen.findByText("EUR/USD");
+    mockFetch.mockResolvedValueOnce({
+      ok: false, status: 400, json: async () => ({ error: "Формат пары: EUR/USD" }),
+    });
+    fireEvent.change(screen.getByPlaceholderText("EUR/USD"), { target: { value: "XXX" } });
+    fireEvent.click(screen.getByText("Add"));
+    expect(await screen.findByText(/Invalid symbol/)).toHaveTextContent("DOLLAR.IDX/USD");
   });
 
   it("shows error message when add-symbol fails", async () => {

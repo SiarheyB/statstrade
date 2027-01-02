@@ -9,6 +9,8 @@
 
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
+import { buildSchematic } from "./demoCandles";
+import { computeExitAnalysis } from "./exitAnalysis";
 import { reconstructTrades } from "./positions";
 import type { RoundTripTrade } from "./types";
 import { recomputeRRForAccount } from "./rr";
@@ -17,6 +19,7 @@ export type TradeGroup = { symbol: string; market: string };
 
 // select ровно под FillInput (см. types.ts).
 const FILL_SELECT = {
+  tradeId: true,
   symbol: true,
   base: true,
   quote: true,
@@ -33,7 +36,14 @@ const FILL_SELECT = {
 } as const;
 
 function toRow(t: RoundTripTrade): Prisma.TradeCreateManyInput {
+  // Demo candles are deterministic. Save their metrics together with the trade
+  // so a new account is immediately usable, even if exchanges are offline.
+  const simulated = t.isDemo
+    ? computeExitAnalysis(buildSchematic(t), t.side, t.entryPrice, t.exitPrice)
+    : null;
   return {
+    ...(t.isDemo ? { isDemo: true } : {}),
+    ...(simulated ? { ...simulated, mfeAt: new Date() } : {}),
     id: t.id,
     accountId: t.accountId,
     symbol: t.symbol,

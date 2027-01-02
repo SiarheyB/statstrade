@@ -1,3 +1,4 @@
+import { DEMO_TRADE_ID_PREFIX } from "./demoCandles";
 import type { FillInput, RoundTripTrade, TradeResult } from "./types";
 
 // Relative tolerance for treating a net position as flat.
@@ -13,6 +14,7 @@ export function feeInQuote(fill: FillInput): number {
 }
 
 type OpenTrade = {
+  isDemo: boolean;
   symbol: string;
   base: string;
   quote: string;
@@ -59,6 +61,7 @@ function finalize(
   // by account + symbol + market + the timestamp of its opening fill.
   out.push({
     id: `${open.accountId}:${open.symbol}:${open.market}:${open.entryTime.getTime()}`,
+    ...(open.isDemo ? { isDemo: true } : {}),
     symbol: open.symbol,
     base: open.base,
     quote: open.quote,
@@ -104,6 +107,7 @@ export function reconstructTrades(fills: FillInput[]): RoundTripTrade[] {
     let open: OpenTrade | null = null;
 
     const newOpen = (fill: FillInput, qty: number, fee: number): OpenTrade => ({
+      isDemo: fill.tradeId?.startsWith(DEMO_TRADE_ID_PREFIX) ?? false,
       symbol: fill.symbol,
       base: fill.base,
       quote: fill.quote,
@@ -138,6 +142,8 @@ export function reconstructTrades(fills: FillInput[]): RoundTripTrade[] {
         continue;
       }
 
+      // A position containing even one generated fill is not market history.
+      if (open && fill.tradeId?.startsWith(DEMO_TRADE_ID_PREFIX)) open.isDemo = true;
       const sameDir = Math.sign(signed) === Math.sign(pos);
       if (sameDir) {
         // increasing the position -> update average entry

@@ -39,15 +39,12 @@ export async function verifyPassword(
   return bcrypt.compare(password, hash);
 }
 
-// --- Отзыв сессий через версию токена ---
-// В JWT кладётся claim `v` = User.tokenVersion на момент выдачи. При проверке
-// версия сверяется с текущей в БД (кэш ~60с, чтобы не ходить в БД на каждый
-// запрос): после инкремента (смена пароля) все старые cookie отмирают в течение
-// минуты. Токены, выданные до этой фичи (без `v`), считаются v=0 — совместимы,
-// пока у юзера tokenVersion=0.
-const VERSION_CACHE_MS = 60_000;
-const versionCache = new Map<string, { v: number; at: number }>();
-const versionLoads = new Map<string, Promise<number>>();
+// Разделяем только запросы, которые выполняются одновременно. Кэш готового
+// ответа задерживал отзыв сессии на других экземплярах приложения до минуты.
+const sessionState = globalThis as typeof globalThis & {
+  sessionLoads?: Map<string, Promise<number>>;
+};
+const versionLoads = sessionState.sessionLoads ??= new Map<string, Promise<number>>();
 
 // -1 — служебное значение "пользователь не найден" (удалён из БД). Реальный
 // tokenVersion всегда >= 0, так что -1 никогда не совпадёт ни с одним валидным
@@ -59,9 +56,6 @@ const versionLoads = new Map<string, Promise<number>>();
 const DELETED_USER_VERSION = -1;
 
 async function currentTokenVersion(userId: string): Promise<number> {
-  const hit = versionCache.get(userId);
-  const now = Date.now();
-  if (hit && now - hit.at < VERSION_CACHE_MS) return hit.v;
   const pending = versionLoads.get(userId);
   if (pending) return pending;
   const load = prisma.user.findUnique({
@@ -70,23 +64,14 @@ async function currentTokenVersion(userId: string): Promise<number> {
   }).then(row => row?.tokenVersion ?? DELETED_USER_VERSION);
   versionLoads.set(userId, load);
   try {
-    const v = await load;
-    // Не возвращаем в кэш версию, отозванную, пока БД отвечала.
-    if (versionLoads.get(userId) === load) {
-      versionCache.delete(userId);
-      if (versionCache.size >= 4096) versionCache.delete(versionCache.keys().next().value!);
-      versionCache.set(userId, { v, at: now });
-    }
-    return v;
+    return await load;
   } finally {
     if (versionLoads.get(userId) === load) versionLoads.delete(userId);
   }
 }
 
-// Сбросить кэш после инкремента tokenVersion, чтобы отзыв сработал сразу
-// (в этом же процессе), а не через минуту.
+// После изменения версии новый запрос не должен ждать предыдущего чтения.
 export function invalidateTokenVersionCache(userId: string): void {
-  versionCache.delete(userId);
   versionLoads.delete(userId);
 }
 

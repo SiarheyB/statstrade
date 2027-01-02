@@ -16,9 +16,10 @@ export const serverError = (message: string) => ({
 });
 
 // Optional: mock the module shape if some code imports named exports
-export default {
+const mockApi = {
   getAuthUser,
   unauthorized,
   badRequest,
   serverError,
 };
+export default mockApi;

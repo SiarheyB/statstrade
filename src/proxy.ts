@@ -5,6 +5,23 @@ import { trackVisit } from "@/lib/traffic/track";
 import { isScannerPath } from "@/lib/traffic/bots";
 import { COOKIE_NAME, LOGGED_OUT, SESSION_MAX_AGE_SECONDS, sessionOptions } from "@/lib/sessionCookies";
 
+const dev = process.env.NODE_ENV === "development";
+function contentSecurityPolicy(nonce: string) {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}'${dev ? " 'unsafe-eval'" : ""} https://challenges.cloudflare.com https://accounts.google.com`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    `connect-src 'self'${dev ? " ws:" : ""} https://challenges.cloudflare.com https://accounts.google.com`,
+    "frame-src https://challenges.cloudflare.com https://accounts.google.com",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join("; ");
+}
+
 // Скользящее окно с точностью до минуты. Не подписываем JWT на каждый опрос.
 const RENEW_AFTER_SECONDS = 60;
 
@@ -47,7 +64,7 @@ async function verifySessionClaims(
 // того, как основной обработчик принял решение (в т.ч. на редиректах гостя с
 // /dashboard на /login — это тоже визит), но до отдачи ответа: сюда же
 // вешаются cookie посетителя/визита. Внутри всё в try/catch — см. track.ts.
-export async function middleware(req: NextRequest, event: NextFetchEvent) {
+export async function proxy(req: NextRequest, event: NextFetchEvent) {
   // Пути, по которым ходят только сканеры уязвимостей (/wp-login.php, /.env,
   // /phpmyadmin — таких маршрутов у приложения нет и не будет). Отвечаем сразу
   // коротким 404, не поднимая рендер страницы 404: на домашнем мини-ПК это
@@ -94,18 +111,16 @@ async function handle(req: NextRequest): Promise<{ res: NextResponse; claims: Se
     if (!valid) {
       const url = req.nextUrl.clone();
       url.pathname = "/login";
-      url.searchParams.set("next", pathname);
+      const query = new URLSearchParams(req.nextUrl.search);
+      query.delete("_rsc");
+      url.search = "";
+      url.searchParams.set("next", pathname + (query.size ? "?" + query : ""));
       return { res: NextResponse.redirect(url), claims };
     }
   }
 
-  // Keep authenticated users out of auth pages.
-  if ((pathname === "/login" || pathname === "/register") && valid) {
-    const url = req.nextUrl.clone();
-    url.pathname = "/dashboard";
-    url.search = "";
-    return { res: NextResponse.redirect(url), claims };
-  }
+  // /login и /register проверяют полную сессию на сервере. По одной подписи
+  // нельзя перенаправлять в кабинет, иначе отозванная сессия зациклит вход.
 
   // Демо-сессия («посмотреть без регистрации», см. lib/demoSession.ts) —
   // строго только чтение. Гард стоит здесь, а не в семи десятках роутов: один
@@ -133,7 +148,22 @@ async function handle(req: NextRequest): Promise<{ res: NextResponse; claims: Se
     };
   }
 
-  const res = NextResponse.next();
+  // Next derives the nonce for its own bootstrap scripts from the forwarded
+  // CSP. Overwrite both request headers before rendering each new document.
+  const isPage = !pathname.startsWith("/api/");
+  let res: NextResponse;
+  if (isPage) {
+    const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+    const policy = contentSecurityPolicy(nonce);
+    const headers = new Headers(req.headers);
+    headers.set("x-nonce", nonce);
+    headers.set("Content-Security-Policy", policy);
+    res = NextResponse.next({ request: { headers } });
+    res.headers.set("Content-Security-Policy", policy);
+  } else {
+    res = NextResponse.next();
+    res.headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+  }
 
   // Вход, выход и смена пароля сами управляют cookie на ответе.
   if (claims && secret && !pathname.startsWith("/api/auth/") && !SESSION_MUTATIONS.has(pathname)

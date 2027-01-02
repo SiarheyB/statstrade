@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   X, AlertTriangle, ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight, ExternalLink,
   Maximize2, Minimize2,
@@ -116,15 +116,14 @@ export default function ImagePreviewModal({
   // Колесо вешаем нативно с { passive: false }: React делегирует wheel на
   // корень документа пассивным слушателем, и preventDefault() внутри onWheel
   // молча игнорируется — страница под модалкой скроллилась вместе с зумом.
-  const zoomAtRef = useRef(zoomAt);
-  zoomAtRef.current = zoomAt;
+  const zoomWithWheel = useEffectEvent(zoomAt);
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp) return;
     function onWheel(e: WheelEvent) {
       e.preventDefault();
       e.stopPropagation();
-      zoomAtRef.current(e.clientX, e.clientY, Math.exp(-e.deltaY * WHEEL_ZOOM_SPEED));
+      zoomWithWheel(e.clientX, e.clientY, Math.exp(-e.deltaY * WHEEL_ZOOM_SPEED));
     }
     vp.addEventListener("wheel", onWheel, { passive: false });
     return () => vp.removeEventListener("wheel", onWheel);

@@ -13,6 +13,7 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, ImageIcon, Filter, X, StickyNote } from "lucide-react";
 import clsx from "clsx";
+import { accountLabel as displayAccount, annotationLabel } from "@/lib/annotations";
 import { useI18n } from "@/lib/i18n/provider";
 import { fmtPct, fmtDuration, fmtPrice, fmtSymbol } from "@/lib/format";
 import { ianaFor, type TimezoneId } from "@/lib/timezone";
@@ -30,7 +31,7 @@ const EMPTY_FILTERS: Filters = { pattern: ALL, entryPoint: ALL, entryType: ALL, 
 const FILTER_KEYS: FilterKey[] = ["pattern", "entryPoint", "entryType", "mistake"];
 
 export default function MentorTrades({ accounts }: { accounts: PublicAccountTrades[] }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
 
   // Варианты для выпадающих списков собираются из самих сделок: у каждого
@@ -116,7 +117,7 @@ export default function MentorTrades({ accounts }: { accounts: PublicAccountTrad
               >
                 <option value={ALL}>{t("mentorPage.any")}</option>
                 {options[key].map((v) => (
-                  <option key={v} value={v}>{v}</option>
+                  <option key={v} value={v}>{annotationLabel(v, locale)}</option>
                 ))}
               </Select>
             </label>
@@ -162,11 +163,11 @@ function AccountTable({
   account: PublicAccountTrades;
   onPreview: (tradeId: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     <div className="card mt-5 overflow-hidden p-0">
       <div className="flex items-baseline gap-2 border-b border-border px-4 py-3">
-        <h3 className="text-sm font-medium">{account.label}</h3>
+        <h3 className="text-sm font-medium">{displayAccount(account.label, locale)}</h3>
         <span className="text-xs uppercase tracking-wide text-faint">{account.exchange}</span>
         <span className="ml-auto text-xs text-faint">
           {t("mentorPage.tradesCount", { n: account.trades.length })}
@@ -250,10 +251,10 @@ function TradeRow({ trade, onPreview }: { trade: PublicTrade; onPreview: (tradeI
             )}
           </div>
         </Td>
-        <Td>{trade.pattern ? <Chip text={trade.pattern} /> : <Dash />}</Td>
-        <Td>{trade.entryPoint ? <Chip text={trade.entryPoint} /> : <Dash />}</Td>
-        <Td>{trade.entryType ? <Chip text={trade.entryType} /> : <Dash />}</Td>
-        <Td>{trade.mistake ? <Chip text={trade.mistake} tone="warn" /> : <Dash />}</Td>
+        <Td>{trade.pattern ? <Chip text={annotationLabel(trade.pattern, locale)} /> : <Dash />}</Td>
+        <Td>{trade.entryPoint ? <Chip text={annotationLabel(trade.entryPoint, locale)} /> : <Dash />}</Td>
+        <Td>{trade.entryType ? <Chip text={annotationLabel(trade.entryType, locale)} /> : <Dash />}</Td>
+        <Td>{trade.mistake ? <Chip text={annotationLabel(trade.mistake, locale)} tone="warn" /> : <Dash />}</Td>
         <Td>
           <span className="flex items-center justify-end gap-1.5 text-faint">
             {trade.note && <StickyNote size={13} />}

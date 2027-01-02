@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy, Trash2, Check, AlertTriangle } from "lucide-react";
+import { accountLabel as displayAccount } from "@/lib/annotations";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import { Select } from "@/components/Select";
 
@@ -31,8 +33,22 @@ const TTL_UNITS = ["forever", "hours", "days"] as const;
 type TtlUnit = (typeof TTL_UNITS)[number];
 
 
+async function load() {
+  const [featureRes, linksRes, accountsRes] = await Promise.all([
+    fetch("/api/features?key=mentorMode"),
+    fetch("/api/share-links"),
+    fetch("/api/accounts"),
+  ]);
+  const [config, items, accounts] = await Promise.all([
+    featureRes.ok ? featureRes.json() : null,
+    linksRes.ok ? linksRes.json() : null,
+    accountsRes.ok ? accountsRes.json() : null,
+  ]);
+  return { config, items, accounts };
+}
+
 export default function MentorShareSettings() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [feature, setFeature] = useState<FeatureValue | null>(null);
   const [links, setLinks] = useState<Link[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -47,7 +63,6 @@ export default function MentorShareSettings() {
   // обновляем, чтобы «истекает» вовремя сменилось на «истекла».
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
-    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(id);
   }, []);
@@ -55,21 +70,12 @@ export default function MentorShareSettings() {
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  async function load() {
-    const [featureRes, linksRes, accountsRes] = await Promise.all([
-      fetch("/api/features?key=mentorMode"),
-      fetch("/api/share-links"),
-      fetch("/api/accounts"),
-    ]);
-    if (featureRes.ok) setFeature((await featureRes.json()).value);
-    if (linksRes.ok) setLinks((await linksRes.json()).links ?? []);
-    // /api/accounts отдаёт массив; на всякий случай не даём неожиданному
-    // ответу уронить весь блок настроек.
-    if (accountsRes.ok) {
-      const data = await accountsRes.json();
-      setAccounts(Array.isArray(data) ? data : []);
-    }
-  }
+  const apply = useCallback(function apply({ config, items, accounts }: Awaited<ReturnType<typeof load>>) {
+    if (config) setFeature(config.value);
+    if (items) setLinks(items.links ?? []);
+    if (accounts) setAccounts(Array.isArray(accounts) ? accounts : []);
+    setNow(Date.now());
+  }, []);
 
   // Когда истечёт ссылка, если создать её прямо сейчас, — показываем сразу,
   // чтобы «102 дня» не пришлось считать в уме.
@@ -77,8 +83,8 @@ export default function MentorShareSettings() {
     const n = Number(ttlValue);
     if (now === null || !Number.isFinite(n) || n < 1) return "—";
     const ms = ttlUnit === "hours" ? n * 3_600_000 : n * 86_400_000;
-    return new Date(now + ms).toLocaleString();
-  }, [now, ttlUnit, ttlValue]);
+    return new Date(now + ms).toLocaleString(locale);
+  }, [now, ttlUnit, ttlValue, locale]);
 
   const expired = (l: Link) => l.expiresAt !== null && now !== null && new Date(l.expiresAt).getTime() <= now;
 
@@ -86,15 +92,15 @@ export default function MentorShareSettings() {
   function expiryLabel(l: Link): string {
     if (!l.expiresAt) return t("mentor.ttl.forever");
     const at = new Date(l.expiresAt);
-    return t(expired(l) ? "mentor.expiredAt" : "mentor.expiresAt", { date: at.toLocaleString() });
+    return t(expired(l) ? "mentor.expiredAt" : "mentor.expiresAt", { date: at.toLocaleString(locale) });
   }
 
   // Подпись периода: «01.06.2026 — 30.06.2026», «с 01.06.2026», «по 30.06.2026»
   // или «всё время», если границ нет.
   function periodLabel(l: Link): string {
-    const from = l.periodFrom ? new Date(l.periodFrom).toLocaleDateString() : null;
+    const from = l.periodFrom ? new Date(l.periodFrom).toLocaleDateString(locale) : null;
     // Конец хранится как начало следующих суток — показываем выбранный день.
-    const to = l.periodTo ? new Date(new Date(l.periodTo).getTime() - 86_400_000).toLocaleDateString() : null;
+    const to = l.periodTo ? new Date(new Date(l.periodTo).getTime() - 86_400_000).toLocaleDateString(locale) : null;
     if (from && to) return `${from} — ${to}`;
     if (from) return t("mentor.periodFromOnly", { date: from });
     if (to) return t("mentor.periodToOnly", { date: to });
@@ -106,12 +112,14 @@ export default function MentorShareSettings() {
   function accountLabel(id: string | null): string {
     if (!id) return t("mentor.allAccounts");
     const a = accounts.find((x) => x.id === id);
-    return a ? `${a.label} · ${a.exchange.toUpperCase()}` : t("mentor.accountGone");
+    return a ? `${displayAccount(a.label, locale)} · ${a.exchange.toUpperCase()}` : t("mentor.accountGone");
   }
 
   useEffect(() => {
-    load();
-  }, []);
+    let active = true;
+    load().then(result => { if (active) apply(result); }).catch(() => {});
+    return () => { active = false; };
+  }, [apply]);
 
   if (!feature?.enabled) return null;
 
@@ -136,10 +144,12 @@ export default function MentorShareSettings() {
         setPeriodTo("");
         setTtlUnit("forever");
         setTtlValue("24");
-        await load();
+        apply(await load());
       } else {
-        alert((await res.json()).error ?? t("mentor.error"));
+        alert(apiMessage((await res.json()).error ?? t("mentor.error"), locale));
       }
+    } catch {
+      alert(t("common.error"));
     } finally {
       setBusy(false);
     }
@@ -149,19 +159,25 @@ export default function MentorShareSettings() {
     if (!confirm(t("mentor.confirmRevoke"))) return;
     setBusy(true);
     try {
-      await fetch(`/api/share-links?id=${id}`, { method: "DELETE" });
-      await load();
+      const res = await fetch(`/api/share-links?id=${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Link revocation failed");
+      apply(await load());
+    } catch {
+      alert(t("common.error"));
     } finally {
       setBusy(false);
     }
   }
 
-  function copy(link: Link) {
+  async function copy(link: Link) {
     const url = `${window.location.origin}/share/${link.token}`;
-    navigator.clipboard.writeText(url).then(() => {
+    try {
+      await navigator.clipboard.writeText(url);
       setCopiedId(link.id);
       setTimeout(() => setCopiedId(null), 1500);
-    });
+    } catch {
+      alert(t("mentor.copyError"));
+    }
   }
 
   return (
@@ -182,7 +198,7 @@ export default function MentorShareSettings() {
         <option value={ALL_ACCOUNTS}>{t("mentor.allAccounts")}</option>
         {accounts.map((a) => (
           <option key={a.id} value={a.id}>
-            {a.label} · {a.exchange.toUpperCase()}
+            {displayAccount(a.label, locale)} · {a.exchange.toUpperCase()}
           </option>
         ))}
       </Select>
@@ -293,7 +309,7 @@ export default function MentorShareSettings() {
                 {expiryLabel(l)}
               </div>
               <div className="text-xs text-faint">
-                {l.lastViewedAt ? t("mentor.lastViewed", { date: new Date(l.lastViewedAt).toLocaleString() }) : t("mentor.neverViewed")}
+                {l.lastViewedAt ? t("mentor.lastViewed", { date: new Date(l.lastViewedAt).toLocaleString(locale) }) : t("mentor.neverViewed")}
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">

@@ -71,7 +71,7 @@ export default async function AdminContentPage() {
           feed="news"
         >
           <NewsRetentionSetting value={retentionDays} max={MAX_RETENTION_DAYS} />
-          <FeatureAccessToggle featureKey="news" compact />
+          <FeatureAccessToggle featureKey="news" compact locale={locale} />
         </Card>
         <Card
           title={t("admin.content.econcal")}
@@ -85,7 +85,7 @@ export default async function AdminContentPage() {
           note={t("admin.content.econAutoClean")}
           feed="econcal"
         >
-          <FeatureAccessToggle featureKey="econcal" compact />
+          <FeatureAccessToggle featureKey="econcal" compact locale={locale} />
         </Card>
       </div>
     </div>

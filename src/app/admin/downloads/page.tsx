@@ -1,3 +1,4 @@
+import { adminLabel } from "@/components/admin/adminLabels";
 import Link from "next/link";
 import { Download, Users, Repeat, CalendarDays } from "lucide-react";
 import { prisma } from "@/lib/db";
@@ -16,7 +17,7 @@ const LIST_LIMIT = 200;
 type Search = { [k: string]: string | string[] | undefined };
 
 export default async function AdminDownloadsPage({ searchParams }: { searchParams: Promise<Search> }) {
-  const { t } = await getServerT();
+  const { t, locale } = await getServerT();
   const sp = await searchParams;
   const raw = Array.isArray(sp.p) ? sp.p[0] : sp.p;
   const str = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -122,10 +123,10 @@ export default async function AdminDownloadsPage({ searchParams }: { searchParam
       </div>
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi icon={<Download size={16} />} label={t("admin.advisor.kpi.total")} value={rows.length} />
-        <Kpi icon={<Users size={16} />} label={t("admin.advisor.kpi.users")} value={users.size} />
-        <Kpi icon={<Repeat size={16} />} label={t("admin.advisor.kpi.repeat")} value={repeats} />
-        <Kpi icon={<CalendarDays size={16} />} label={t("admin.advisor.kpi.today")} value={todayCount} />
+        <Kpi locale={locale} icon={<Download size={16} />} label={t("admin.advisor.kpi.total")} value={rows.length} />
+        <Kpi locale={locale} icon={<Users size={16} />} label={t("admin.advisor.kpi.users")} value={users.size} />
+        <Kpi locale={locale} icon={<Repeat size={16} />} label={t("admin.advisor.kpi.repeat")} value={repeats} />
+        <Kpi locale={locale} icon={<CalendarDays size={16} />} label={t("admin.advisor.kpi.today")} value={todayCount} />
       </div>
 
       <div className="mt-6 card p-4">
@@ -142,7 +143,7 @@ export default async function AdminDownloadsPage({ searchParams }: { searchParam
       </div>
 
       <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Breakdown title={t("admin.advisor.device")} items={tally((r) => r.device)} />
+        <Breakdown title={t("admin.advisor.device")} items={tally((r) => adminLabel(locale, r.device))} />
         <Breakdown title={t("admin.advisor.os")} items={tally((r) => r.os)} />
         <Breakdown title={t("admin.advisor.browser")} items={tally((r) => r.browser)} />
         <Breakdown title={t("admin.advisor.country")} items={tally((r) => r.country)} />
@@ -173,7 +174,7 @@ export default async function AdminDownloadsPage({ searchParams }: { searchParam
                 </td>
                 <td className="p-3 text-muted">
                   {group === "perimetr" && PRODUCTS[r.product as Product] ? `${PRODUCTS[r.product as Product].label} · ` : ""}
-                  {[r.device, r.os, r.browser].filter(Boolean).join(" · ")}
+                  {[adminLabel(locale, r.device), r.os, r.browser].filter(Boolean).join(" · ")}
                   {r.country ? ` · ${r.country}` : ""}
                 </td>
                 <td className="p-3 text-muted">{r.referrer ?? "—"}</td>
@@ -196,11 +197,11 @@ export default async function AdminDownloadsPage({ searchParams }: { searchParam
   );
 }
 
-function Kpi({ icon, label, value }: { icon: React.ReactNode; label: string; value: number }) {
+function Kpi({ icon, label, value, locale }: { locale: string; icon: React.ReactNode; label: string; value: number }) {
   return (
     <div className="card p-4">
       <div className="flex items-center gap-2 text-sm text-muted">{icon}{label}</div>
-      <div className="mt-2 text-2xl font-semibold">{value.toLocaleString("ru-RU")}</div>
+      <div className="mt-2 text-2xl font-semibold">{value.toLocaleString(locale === "en" ? "en-US" : "ru-RU")}</div>
     </div>
   );
 }

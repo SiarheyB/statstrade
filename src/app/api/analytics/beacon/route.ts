@@ -28,8 +28,12 @@ const schema = z.object({
 export async function POST(req: Request) {
   // 120 маячков с адреса за минуту — с запасом на активную навигацию, но
   // накрутить счётчик скриптом уже не выйдет.
-  if (!rateLimit(`beacon:${clientIp(req)}`, 120, 60_000).ok) {
-    return NextResponse.json({ ok: false }, { status: 429 });
+  const limit = rateLimit(`beacon:${clientIp(req)}`, 120, 60_000);
+  if (!limit.ok) {
+    return NextResponse.json({ ok: false }, {
+      status: 429,
+      headers: { "Retry-After": String(limit.retryAfterSec) },
+    });
   }
 
   let body: unknown;

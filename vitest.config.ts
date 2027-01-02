@@ -30,7 +30,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
-      all: true,
+      include: ['src/**/*.{ts,tsx}'],
       // Scope the coverage gate to the testable application code. Genuine
       // infrastructure that cannot run under vitest/jsdom is excluded:
       //  - collector/  standalone long-running Node service (its own deploy)
@@ -44,7 +44,7 @@ export default defineConfig({
         '**/scripts/**',
         '**/deploy/**',
         '**/*.config.{js,ts,mjs,cjs}',
-        '**/middleware.ts',
+        '**/proxy.ts',
         '**/instrumentation.ts',
         '**/__mocks__/**',
         '**/*.d.ts',

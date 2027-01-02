@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, ChevronUp, ChevronDown, History, Info } from "lucide-react";
 import { fmtUsd, fmtDate, fmtTime } from "@/lib/format";
+import { accountLabel as displayAccount } from "@/lib/annotations";
 import { useI18n } from "@/lib/i18n/provider";
 import { Select } from "@/components/Select";
 import type { PeriodLimit } from "@/lib/risk";
@@ -35,7 +36,7 @@ function fmtLimit(l: PeriodLimit | null): string {
 }
 
 export default function RiskHistory({ reloadKey = 0 }: { reloadKey?: number }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [account, setAccount] = useState("all");
 
@@ -75,7 +76,7 @@ export default function RiskHistory({ reloadKey = 0 }: { reloadKey?: number }) {
             <option value="all">{t("risk.history.allAccounts")}</option>
             {accounts.map(([id, label]) => (
               <option key={id} value={id}>
-                {label}
+                {displayAccount(label, locale)}
               </option>
             ))}
           </Select>
@@ -101,7 +102,7 @@ export default function RiskHistory({ reloadKey = 0 }: { reloadKey?: number }) {
 }
 
 function HistoryRow({ entry, showAccount }: { entry: Entry; showAccount: boolean }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   // Начальное значение: решения за ним нет, показываем одной строкой.
   if (entry.kind === "initial") {
@@ -110,7 +111,7 @@ function HistoryRow({ entry, showAccount }: { entry: Entry; showAccount: boolean
         <span className="text-xs text-faint tabular-nums w-24 shrink-0">—</span>
         <span className="text-sm text-muted tabular-nums">{fmtLimit(entry.riskPerTrade)}</span>
         <span className="text-sm text-faint">{t("risk.history.initial")}</span>
-        {showAccount && <span className="text-xs text-faint ml-auto">{entry.accountLabel}</span>}
+        {showAccount && <span className="text-xs text-faint ml-auto">{displayAccount(entry.accountLabel, locale)}</span>}
       </div>
     );
   }
@@ -128,7 +129,7 @@ function HistoryRow({ entry, showAccount }: { entry: Entry; showAccount: boolean
         {entry.amount != null && (
           <span className="text-xs text-faint tabular-nums">1R: {fmtUsd(entry.amount)}</span>
         )}
-        {showAccount && <span className="text-xs text-faint ml-auto">{entry.accountLabel}</span>}
+        {showAccount && <span className="text-xs text-faint ml-auto">{displayAccount(entry.accountLabel, locale)}</span>}
       </div>
     );
   }
@@ -148,7 +149,7 @@ function HistoryRow({ entry, showAccount }: { entry: Entry; showAccount: boolean
         <span className="text-[11px] text-faint border border-border rounded-full px-2 py-0.5">
           {t("risk.history.auto")}
         </span>
-        {showAccount && <span className="text-xs text-faint ml-auto">{entry.accountLabel}</span>}
+        {showAccount && <span className="text-xs text-faint ml-auto">{displayAccount(entry.accountLabel, locale)}</span>}
       </div>
     );
   }
@@ -202,7 +203,7 @@ function HistoryRow({ entry, showAccount }: { entry: Entry; showAccount: boolean
           // Строки, записанные до того, как комментарий стал обязательным.
           <p className="text-xs text-faint italic">{t("risk.history.noComment")}</p>
         )}
-        {showAccount && <div className="text-[11px] text-faint">{entry.accountLabel}</div>}
+        {showAccount && <div className="text-[11px] text-faint">{displayAccount(entry.accountLabel, locale)}</div>}
       </div>
     </div>
   );

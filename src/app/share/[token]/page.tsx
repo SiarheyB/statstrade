@@ -33,7 +33,14 @@ export default async function SharePage({ params }: { params: Promise<{ token: s
   const feature = await getFeatureConfig("mentorMode");
   if (!feature.enabled) return <Unavailable t={t} />;
 
-  const link = await prisma.shareLink.findUnique({ where: { token } });
+  const link = await prisma.shareLink.findUnique({
+    where: { token },
+    // Метка — личная заметка владельца, она не нужна гостевому представлению.
+    select: {
+      id: true, userId: true, accountId: true, periodFrom: true, periodTo: true,
+      revokedAt: true, expiresAt: true,
+    },
+  });
   // Истёкшая ссылка выглядит для гостя так же, как отозванная: по чужой ссылке
   // незачем понимать, была она когда-то живой или её вовсе не существовало.
   if (!link || link.revokedAt || isExpired(link.expiresAt)) return <Unavailable t={t} />;
@@ -79,7 +86,7 @@ export default async function SharePage({ params }: { params: Promise<{ token: s
 
       <main className="mx-auto w-full max-w-[100rem] flex-1 px-4 py-8 sm:px-6">
         <h1 className="text-xl font-semibold tracking-tight">
-          {link.label || t("mentorPage.defaultTitle")}
+          {t("mentorPage.defaultTitle")}
         </h1>
         <p className="mt-1 text-sm text-faint">
           {t("mentorPage.subtitle", { n: s.totalTrades })}

@@ -116,3 +116,5 @@ describe('AdminErrors', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => ({ locale: "ru" }) }));

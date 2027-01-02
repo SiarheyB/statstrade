@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/provider";
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, ExternalLink, Save, RotateCcw } from "lucide-react";
 import { SUPPORTED_EXCHANGES, type ExchangeId } from "@/lib/exchangeIds";
@@ -18,7 +19,10 @@ type Row = {
 };
 
 export default function AdminExchanges() {
+  const en = useI18n().locale === "en";
   const [rows, setRows] = useState<Row[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -37,13 +41,18 @@ export default function AdminExchanges() {
         fetch("/api/admin/exchanges"),
         fetch("/api/admin/exchange-guides"),
       ]);
-      if (exRes.ok && alive) setRows((await exRes.json()).exchanges ?? []);
-      if (guideRes.ok && alive) {
+      if (!exRes.ok || !guideRes.ok) throw new Error("Cannot load exchanges");
+      if (alive) setRows((await exRes.json()).exchanges ?? []);
+      if (alive) {
         const d = await guideRes.json();
         setGuides(d.guides ?? {});
         setEdits(d.guides ?? {});
       }
-    })();
+    })().catch(() => {
+      if (alive) setLoadFailed(true);
+    }).finally(() => {
+      if (alive) setLoading(false);
+    });
     return () => {
       alive = false;
     };
@@ -51,6 +60,8 @@ export default function AdminExchanges() {
 
   async function toggle(id: string, patch: { enabled?: boolean; demoEnabled?: boolean }) {
     setBusy(id);
+    setGuideError(null);
+    setGuideSuccess(null);
     try {
       const res = await fetch("/api/admin/exchanges", {
         method: "PUT",
@@ -58,6 +69,9 @@ export default function AdminExchanges() {
         body: JSON.stringify({ exchange: id, ...patch }),
       });
       if (res.ok) setRows((await res.json()).exchanges ?? []);
+      else throw new Error(String(res.status));
+    } catch {
+      setGuideError(en ? "Could not update exchange settings." : "Не удалось обновить настройки биржи.");
     } finally {
       setBusy(null);
     }
@@ -98,41 +112,42 @@ export default function AdminExchanges() {
         next.delete(id);
         return next;
       });
-      setGuideSuccess(`Гайд для ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id} сохранён`);
+      setGuideSuccess(en ? `Guide saved for ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id}` : `Гайд для ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id} сохранён`);
     } catch (err) {
-      setGuideError((err as Error).message || "Не удалось сохранить гайд");
+      setGuideError(en ? "Could not save the guide." : (err as Error).message || "Не удалось сохранить гайд");
     } finally {
       setSaving(null);
     }
   };
 
   const handleResetGuide = async (id: string) => {
-    if (!confirm(`Сбросить гайд для ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id} к значению по умолчанию?`)) return;
+    if (!confirm(en ? `Discard unsaved changes to the guide for ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id}?` : `Сбросить гайд для ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id} к значению по умолчанию?`)) return;
     setSaving(id);
     setGuideError(null);
     setGuideSuccess(null);
     try {
       // Reload from server to get the default
       const res = await fetch("/api/admin/exchange-guides");
-      if (res.ok) {
-        const d = await res.json();
-        const freshGuides = d.guides ?? {};
-        // Reset this exchange's edit back to the fresh value
-        setEdits((prev) => ({ ...prev, [id]: freshGuides[id] ?? "" }));
-        setGuides((prev) => ({ ...prev, [id]: freshGuides[id] ?? "" }));
-        setDirty((prev) => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-        setGuideSuccess(`Гайд для ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id} сброшен к умолчанию`);
-      }
+      if (!res.ok) throw new Error(String(res.status));
+      const d = await res.json();
+      const freshGuides = d.guides ?? {};
+      // Reset this exchange's edit back to the fresh value
+      setEdits((prev) => ({ ...prev, [id]: freshGuides[id] ?? "" }));
+      setGuides((prev) => ({ ...prev, [id]: freshGuides[id] ?? "" }));
+      setDirty((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setGuideSuccess(en ? `Guide reloaded for ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id}` : `Гайд для ${SUPPORTED_EXCHANGES[id as ExchangeId]?.name ?? id} сброшен к умолчанию`);
     } catch (err) {
-      setGuideError((err as Error).message || "Не удалось сбросить гайд");
+      setGuideError(en ? "Could not reload the guide." : (err as Error).message || "Не удалось сбросить гайд");
     } finally {
       setSaving(null);
     }
   };
+
+  if (loadFailed) return <p role="alert" className="mt-6 text-sm text-loss">{en ? "Could not load exchanges." : "Не удалось загрузить биржи."}</p>;
 
   return (
     <div className="mt-6 max-w-3xl">
@@ -149,7 +164,7 @@ export default function AdminExchanges() {
 
       <div className="card divide-y divide-border overflow-hidden">
         {rows.length === 0 ? (
-          <div className="px-4 py-6 text-sm text-faint">Загрузка…</div>
+          <div className="px-4 py-6 text-sm text-faint">{loading ? (en ? "Loading…" : "Загрузка…") : (en ? "No exchanges available." : "Нет доступных бирж.")}</div>
         ) : (
           rows.map((r) => {
             const isOpen = expanded.has(r.id);
@@ -163,6 +178,7 @@ export default function AdminExchanges() {
                 <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 items-center px-4 py-3">
                   <button
                     type="button"
+                    aria-expanded={isOpen}
                     onClick={() => toggleExpand(r.id)}
                     className="flex items-center gap-3 text-left min-w-0"
                   >
@@ -174,7 +190,7 @@ export default function AdminExchanges() {
                         {r.name}
                         {isDirty && (
                           <span className="text-[10px] uppercase tracking-wider text-warn font-medium">
-                            Изменено
+                            {en ? "Modified" : "Изменено"}
                           </span>
                         )}
                       </div>
@@ -193,7 +209,7 @@ export default function AdminExchanges() {
                         disabled={busy === r.id}
                         onClick={() => toggle(r.id, { enabled: !r.enabled })}
                       />
-                      Вкл
+                      {en ? "Enabled" : "Вкл"}
                     </label>
                     <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer" onClick={(e) => e.stopPropagation()}>
                       <Switch
@@ -201,7 +217,7 @@ export default function AdminExchanges() {
                         disabled={busy === r.id}
                         onClick={() => toggle(r.id, { demoEnabled: !r.demoEnabled })}
                       />
-                      Демо
+                      {en ? "Demo" : "Демо"}
                     </label>
                   </div>
 
@@ -214,7 +230,7 @@ export default function AdminExchanges() {
                         rel="noopener noreferrer"
                         onClick={(e) => e.stopPropagation()}
                         className="p-1.5 rounded text-faint hover:text-accent hover:bg-surface-2"
-                        title="Открыть страницу управления API ключами"
+                        title={en ? "Open API key management" : "Открыть страницу управления API ключами"}
                       >
                         <ExternalLink size={16} />
                       </a>
@@ -222,6 +238,8 @@ export default function AdminExchanges() {
                   </div>
                   <button
                     type="button"
+                    aria-label={`API · ${r.name}`}
+                    aria-expanded={isOpen}
                     onClick={() => toggleExpand(r.id)}
                     className="p-1.5 rounded text-faint hover:text-fg hover:bg-surface-2 shrink-0"
                   >
@@ -233,13 +251,13 @@ export default function AdminExchanges() {
                 {isOpen && (
                   <div className="border-t border-border px-4 py-3 space-y-3 ml-0">
                     <div className="text-xs text-muted font-medium">
-                      Гайд подключения — показывается пользователю при выборе этой биржи
+                      {en ? "Connection guide shown to users when they select this exchange" : "Гайд подключения — показывается пользователю при выборе этой биржи"}
                     </div>
                     <textarea
                       className="input-base w-full font-mono text-xs min-h-[180px] resize-y"
                       value={currentGuide}
                       onChange={(e) => handleEditGuide(r.id, e.target.value)}
-                      placeholder="Текст подсказки..."
+                      placeholder={en ? "Guide text…" : "Текст подсказки..."}
                     />
                     <div className="flex items-center gap-2">
                       <button
@@ -249,7 +267,7 @@ export default function AdminExchanges() {
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-white text-sm font-medium hover:bg-accent/90 transition disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Save size={14} />
-                        {saving === r.id ? "Сохранение..." : "Сохранить гайд"}
+                        {saving === r.id ? (en ? "Saving…" : "Сохранение...") : (en ? "Save guide" : "Сохранить гайд")}
                       </button>
                       <button
                         type="button"
@@ -258,7 +276,7 @@ export default function AdminExchanges() {
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm text-muted border border-border hover:bg-surface-2 transition disabled:opacity-50"
                       >
                         <RotateCcw size={14} />
-                        Сбросить
+                        {en ? "Reset" : "Сбросить"}
                       </button>
                     </div>
                   </div>
@@ -269,8 +287,8 @@ export default function AdminExchanges() {
         )}
       </div>
       <p className="mt-2 text-xs text-faint">
-        «Вкл» — биржа доступна для добавления аккаунтов. «Демо» — доступен ли тестовый/demo-счёт. Для
-        бирж без sandbox в ccxt подключение демо может не сработать.
+        {en ? "Enabled exchanges appear when adding accounts. Demo allows a test account. Demo connections may fail if ccxt does not support a sandbox for the exchange."
+          : "«Вкл» — биржа доступна для добавления аккаунтов. «Демо» — доступен ли тестовый/demo-счёт. Для бирж без sandbox в ccxt подключение демо может не сработать."}
       </p>
     </div>
   );

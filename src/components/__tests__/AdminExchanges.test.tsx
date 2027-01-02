@@ -43,6 +43,7 @@ describe('AdminExchanges', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Binance')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'API · Binance' })).toHaveAttribute('aria-expanded', 'false');
     });
     expect(screen.getByText('Bybit')).toBeInTheDocument();
     expect(screen.getByText(/passphrase/)).toBeInTheDocument();
@@ -126,3 +127,5 @@ describe('AdminExchanges', () => {
     expect(link).toHaveAttribute('href', 'https://binance.com/api-docs');
   });
 });
+
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => ({ locale: "ru" }) }));

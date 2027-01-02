@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import AdminForexPage from "../page";
 
+const language = vi.hoisted(() => ({ locale: "ru" }));
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => language }));
+
 vi.mock("@/components/AdminForex", () => ({
   default: () => <div data-testid="admin-forex">AdminForex</div>,
 }));

@@ -33,7 +33,7 @@ export function MonteCarloCard({
   capital: number;
   tradeCount: number;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [feature, setFeature] = useState<FeatureValue | null>(null);
   const [result, setResult] = useState<MonteCarloResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,7 +51,7 @@ export function MonteCarloCard({
     };
   }, []);
 
-  const scope = useMemo(() => scopeLabel(scopeAccounts, accounts), [scopeAccounts, accounts]);
+  const scope = useMemo(() => scopeLabel(scopeAccounts, accounts, locale), [scopeAccounts, accounts, locale]);
 
   if (!feature || !feature.enabled || tradeCount < 5 || capital <= 0) return null;
 

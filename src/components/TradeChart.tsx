@@ -6,6 +6,8 @@ import type { SerializedTrade } from "@/lib/types";
 import { fmtPrice, fmtPct } from "@/lib/format";
 import { useI18n } from "@/lib/i18n/provider";
 import { computeExitAnalysis, candlesLookReal } from "@/lib/analytics/exitAnalysis";
+import { holdingCandles } from "@/lib/analytics/candleWindow";
+import { buildSchematic } from "@/lib/analytics/demoCandles";
 import { Term } from "@/components/Term";
 
 type Candle = { t: number; o: number; h: number; l: number; c: number };
@@ -33,63 +35,25 @@ const PAD_B = 8;
 const PLOT_W = W - PAD_L - PAD_R;
 const PLOT_H = H - PAD_T - PAD_B;
 
-// Deterministic PRNG seeded from the trade id (stable across re-renders).
-function seeded(id: string): () => number {
-  let h = 2166136261;
-  for (let i = 0; i < id.length; i++) {
-    h ^= id.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return () => {
-    h += 0x6d2b79f5;
-    let t = Math.imul(h ^ (h >>> 15), 1 | h);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-// Illustrative OHLC candles from entry to exit (until/if real candles load).
-function buildSchematic(trade: SerializedTrade): Candle[] {
-  const t0 = new Date(trade.entryTime).getTime();
-  const t1 = new Date(trade.exitTime).getTime();
-  const rng = seeded(trade.id);
-  const n = 20;
-  const amp = Math.abs(trade.exitPrice - trade.entryPrice) || trade.entryPrice * 0.01;
-  const candles: Candle[] = [];
-  let prevClose = trade.entryPrice;
-  for (let i = 0; i < n; i++) {
-    const f = (i + 1) / n;
-    const target = trade.entryPrice + (trade.exitPrice - trade.entryPrice) * f;
-    const wobble = Math.sin(f * Math.PI) * (rng() - 0.5) * amp * 0.8;
-    const close = i === n - 1 ? trade.exitPrice : target + wobble;
-    const open = i === 0 ? trade.entryPrice : prevClose;
-    const wick = (0.0015 + rng() * 0.003) * Math.max(open, close);
-    candles.push({
-      t: t0 + ((t1 - t0) * i) / (n - 1),
-      o: open,
-      c: close,
-      h: Math.max(open, close) + wick,
-      l: Math.min(open, close) - wick,
-    });
-    prevClose = close;
-  }
-  return candles;
-}
-
 function isForex(market: string): boolean {
   return market === "forex" || market === "metal" || market === "cfd";
 }
 
 export function TradeChart({ trade }: { trade: SerializedTrade }) {
+  return <TradeChartBody key={trade.id} trade={trade} />;
+}
+
+function TradeChartBody({ trade }: { trade: SerializedTrade }) {
   const { t, locale = "ru" } = useI18n();
   const svgRef = useRef<SVGSVGElement>(null);
 
   const schematic = useMemo(() => buildSchematic(trade), [trade]);
+  const needsMarket = !trade.isDemo && !isForex(trade.market);
   const [data, setData] = useState<Candle[] | null>(
-    () => candleCache.get(trade.id) ?? null,
+    () => needsMarket ? candleCache.get(trade.id) ?? null : null,
   );
-  const [real, setReal] = useState(candleCache.has(trade.id));
-  const [loading, setLoading] = useState(!candleCache.has(trade.id));
+  const real = data !== null;
+  const [loading, setLoading] = useState(needsMarket && !data && !noRealData.has(trade.id));
   const [partialFills, setPartialFills] = useState<{
     price: number; amount: number; time: number; realizedPnl: number | null;
   }[]>([]);
@@ -98,26 +62,8 @@ export function TradeChart({ trade }: { trade: SerializedTrade }) {
   const exitT = new Date(trade.exitTime).getTime();
 
   useEffect(() => {
-    // Forex/CFD markets don't have real candle data — skip fetching.
-    if (isForex(trade.market)) {
-      noRealData.add(trade.id);
-      setReal(false);
-      setLoading(false);
-      return;
-    }
-    if (candleCache.has(trade.id)) {
-      setData(candleCache.get(trade.id)!);
-      setReal(true);
-      setLoading(false);
-      return;
-    }
-    if (noRealData.has(trade.id)) {
-      setReal(false);
-      setLoading(false);
-      return;
-    }
+    if (!needsMarket || data || noRealData.has(trade.id)) return;
     let active = true;
-    setLoading(true);
     const params = new URLSearchParams({
       exchange: trade.exchange,
       symbol: trade.symbol,
@@ -140,13 +86,11 @@ export function TradeChart({ trade }: { trade: SerializedTrade }) {
           if (candlesLookReal(cs, trade.entryPrice, trade.exitPrice)) {
             candleCache.set(trade.id, cs);
             setData(cs);
-            setReal(true);
             setLoading(false);
             return;
           }
         }
         noRealData.add(trade.id);
-        setReal(false);
         setLoading(false);
       })
       .catch(() => {
@@ -158,8 +102,7 @@ export function TradeChart({ trade }: { trade: SerializedTrade }) {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trade.id, trade.market]);
+  }, [needsMarket, data, trade.id, trade.exchange, trade.symbol, trade.market, trade.entryPrice, trade.exitPrice, entryT, exitT]);
 
   // Fetch partial closes (exit fills) for this trade
   useEffect(() => {
@@ -244,19 +187,15 @@ export function TradeChart({ trade }: { trade: SerializedTrade }) {
 
   const candles = real && data ? data : schematic;
   const sl = trade.stopLoss ?? null;
-  // MFE/MAE only makes sense against real market candles — on the schematic
-  // fallback the wicks are fabricated, so "best exit" would be meaningless.
-  const exitAnalysis =
-    real && data ? computeExitAnalysis(data, trade.side, trade.entryPrice, trade.exitPrice) : null;
-  // Index of the candle where the best price actually occurred — the line
-  // is a flat reference level, but without this the chart can read as if
-  // the best price was already there at the start (i.e. before entry).
-  const bestCandleIndex =
-    real && data && exitAnalysis
-      ? (trade.side === "long"
-          ? data.reduce((bi, c, i) => (c.h > data[bi].h ? i : bi), 0)
-          : data.reduce((bi, c, i) => (c.l < data[bi].l ? i : bi), 0))
-      : null;
+  // The trade window excludes context before/after the position. A real trade
+  // with no exchange data never gets metrics from the fallback drawing.
+  const held = trade.isDemo ? schematic : real ? holdingCandles(candles, entryT, exitT) : [];
+  const exitAnalysis = (trade.isDemo || (held.length && candlesLookReal(held, trade.entryPrice, trade.exitPrice)))
+    ? computeExitAnalysis(held, trade.side, trade.entryPrice, trade.exitPrice)
+    : null;
+  const bestBar = exitAnalysis && held.find(c =>
+    (trade.side === "long" ? c.h : c.l) === exitAnalysis.bestPrice);
+  const bestCandleIndex = bestBar ? candles.indexOf(bestBar) : null;
 
   // Y domain over highs/lows plus markers (entry, exit, stop).
   const ys = [
@@ -396,7 +335,7 @@ export function TradeChart({ trade }: { trade: SerializedTrade }) {
           }}/>}
       </div>
 
-      <div className="mt-1 flex items-center justify-between text-[10px] text-faint">
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-muted">
         <span className="inline-flex items-center gap-1">
           <span className="inline-block h-2 w-2 rounded-full bg-fg" /> {t("trades.chart.entry")} {fmtPrice(trade.entryPrice)}
         </span>
@@ -413,10 +352,10 @@ export function TradeChart({ trade }: { trade: SerializedTrade }) {
             <span className="inline-block h-2 w-2 rounded-full" style={{ background: PARTIAL_CLOSE }} /> {t("trades.chart.partial")} ({partialFills.length})
           </span>
         )}
-        <span>{loading ? t("trades.chart.loading") : real ? t("trades.chart.real") : t("trades.chart.schematic")}</span>
+        <span>{trade.isDemo ? t("trades.chart.simulated") : real ? t("trades.chart.real") : t("trades.chart.schematic")}</span>
       </div>
       {exitAnalysis && (
-        <div className="mt-1 flex items-center justify-between text-[10px] text-faint">
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-muted">
           <span>
             <Term name="MFE">{t("trades.chart.mfe")}</Term>{" "}
             <span className="text-profit">{fmtPct(exitAnalysis.mfePct)}</span>

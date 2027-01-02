@@ -34,6 +34,14 @@ describe("getExchangeGuides", () => {
     expect(guides.bybit).toBe(DEFAULT_EXCHANGE_GUIDES.bybit);
   });
 
+  it("localizes stock instructions without overwriting custom text", async () => {
+    mocks.findUnique.mockResolvedValue({ config: JSON.stringify({ ...DEFAULT_EXCHANGE_GUIDES, bybit: "custom" }) });
+    const guides = await getExchangeGuides("en");
+    expect(guides.binance).toContain("read-only");
+    expect(guides.okx).toContain("passphrase");
+    expect(guides.bybit).toBe("custom");
+  });
+
   it("falls back to defaults on corrupt JSON", async () => {
     mocks.findUnique.mockResolvedValue({ config: "{not json" });
     const guides = await getExchangeGuides();

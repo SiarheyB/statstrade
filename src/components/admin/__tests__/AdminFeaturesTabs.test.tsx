@@ -15,10 +15,10 @@ describe("AdminFeaturesTabs", () => {
 
     expect(screen.getByTestId("feature-config-group")).toHaveTextContent("volumeProfile");
 
-    fireEvent.click(screen.getByText("Divergence Scanner"));
+    fireEvent.click(screen.getByText("Сканер дивергенций"));
     expect(screen.getByTestId("feature-config-group")).toHaveTextContent("divergenceScanner");
 
-    fireEvent.click(screen.getByText("Bid/Ask Imbalance"));
+    fireEvent.click(screen.getByText("Дисбаланс заявок"));
     expect(screen.getByTestId("feature-config-group")).toHaveTextContent("imbalanceIndicator");
 
     fireEvent.click(screen.getByText("Z-score и глубина"));
@@ -26,10 +26,10 @@ describe("AdminFeaturesTabs", () => {
     fireEvent.click(screen.getByText("Лента сделок"));
     expect(screen.getByTestId("feature-config-group")).toHaveTextContent("orderflowTape");
 
-    fireEvent.click(screen.getByText("Exit Efficiency"));
+    fireEvent.click(screen.getByText("Эффективность выхода"));
     expect(screen.getByTestId("feature-config-group")).toHaveTextContent("exitEfficiency");
 
-    fireEvent.click(screen.getByText("Monte Carlo"));
+    fireEvent.click(screen.getByText("Метод Монте-Карло"));
     expect(screen.getByTestId("feature-config-group")).toHaveTextContent("monteCarlo");
 
     fireEvent.click(screen.getByText("Разделы кабинета"));

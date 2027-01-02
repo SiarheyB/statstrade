@@ -161,7 +161,7 @@ describe("TradesPage", () => {
     const { rerender } = render(<TradesPage />);
     await screen.findByText("BTCUSDT");
     expect(count()).toBe(1);
-    await pickOption("trades.allSides", "Long");
+    await pickOption("trades.allSides", "dash.long");
     await waitFor(() => expect(lastTradesParams(fn).get("side")).toBe("long"));
     expect(count()).toBe(2);
     syncState.completedAt = 2;
@@ -211,7 +211,7 @@ describe("TradesPage", () => {
     expect(first.get("withMeta")).toBe("1");
 
     // Смена фильтра → новый запрос, но словарь тикеров уже есть.
-    await pickOption("trades.allSides", "Long");
+    await pickOption("trades.allSides", "dash.long");
     await waitFor(() => expect(lastTradesParams(fn).get("side")).toBe("long"));
     expect(lastTradesParams(fn).get("withMeta")).toBeNull();
   });
@@ -239,7 +239,7 @@ describe("TradesPage", () => {
     await screen.findByText("LONGCOIN");
     expect(screen.getByText("SHORTCOIN")).toBeInTheDocument();
 
-    await pickOption("trades.allSides", "Long");
+    await pickOption("trades.allSides", "dash.long");
 
     await waitFor(() => expect(screen.queryByText("SHORTCOIN")).not.toBeInTheDocument());
     expect(screen.getByText("LONGCOIN")).toBeInTheDocument();
@@ -263,7 +263,7 @@ describe("TradesPage", () => {
     const fn = installFetch(() => [makeTrade()]);
     render(<TradesPage />);
     await screen.findByText("BTCUSDT");
-    await pickOption("trades.allSides", "Short");
+    await pickOption("trades.allSides", "dash.short");
     await waitFor(() => expect(lastTradesParams(fn).get("side")).toBe("short"));
     expect(lastTradesParams(fn).get("page")).toBe("0");
   });
@@ -280,14 +280,21 @@ describe("TradesPage", () => {
     render(<TradesPage />);
     await screen.findByText("BTCUSDT");
 
-    fireEvent.click(screen.getByText("trades.csv"));
-
-    await waitFor(() => {
+    // jsdom cannot navigate to blob URLs. Inspect the file prepared by
+    // the real export function before the browser would take over.
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      fireEvent.click(screen.getByText("trades.csv"));
+      await waitFor(() => expect(click).toHaveBeenCalledOnce());
       const exportCall = fn.mock.calls
         .map((c) => String(c[0]))
         .find((u) => u.startsWith("/api/trades") && u.includes("all=1"));
       expect(exportCall).toBeTruthy();
-    });
+      const file = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+      expect(await file.text()).toContain("BTCUSDT;dash.long;dash.spot;");
+    } finally {
+      click.mockRestore();
+    }
   });
 
   // Скриншоты листаются прямо в просмотрщике — в пределах открытой страницы

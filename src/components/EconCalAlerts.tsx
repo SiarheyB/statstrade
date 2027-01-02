@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { X } from "lucide-react";
+import { useAlertSettings } from "@/lib/useAlertSettings";
 import { useI18n } from "@/lib/i18n/provider";
 import type { Locale } from "@/lib/i18n/core";
 import { fmtTime } from "@/lib/format";
@@ -11,15 +12,11 @@ import { translateEventTitle } from "@/lib/econcalTerms";
 import { flagFor } from "@/lib/econcalFlags";
 import {
   ALERT_DEMO_EVENT,
-  ALERT_SETTINGS_EVENT,
-  ALERT_SETTINGS_KEY,
   dueAlerts,
   groupByTime,
-  loadAlertSettings,
   loadSeen,
   saveSeen,
   type AlertEvent,
-  type EconAlertSettings,
 } from "@/lib/econcalAlerts";
 
 // Раз в сколько тянем календарь (у /api/econcal кэш 5 минут — чаще смысла нет).
@@ -109,61 +106,45 @@ function beep() {
 
 export default function EconCalAlerts() {
   const { t, locale } = useI18n();
-  const [settings, setSettings] = useState<EconAlertSettings | null>(null);
+  const settings = useAlertSettings();
   const [events, setEvents] = useState<AlertEvent[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [now, setNow] = useState(0);
   // Показанные рубежи: в ref, чтобы тик не пересобирался от каждой записи.
   const seenRef = useRef<Map<string, number>>(new Map());
 
-  // Настройки читаются только в браузере (localStorage): до первого эффекта
-  // settings === null и компонент ничего не рисует — серверный HTML пустой,
-  // гидратация не расходится.
-  useEffect(() => {
-    setSettings(loadAlertSettings());
-    seenRef.current = loadSeen();
-    const onChange = () => setSettings(loadAlertSettings());
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === ALERT_SETTINGS_KEY) setSettings(loadAlertSettings());
-    };
-    window.addEventListener(ALERT_SETTINGS_EVENT, onChange);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener(ALERT_SETTINGS_EVENT, onChange);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
+  useEffect(() => { seenRef.current = loadSeen(); }, []);
 
   const enabled = settings?.enabled ?? false;
 
-  const load = useCallback(async () => {
-    const from = new Date(Date.now() - 3600_000).toISOString();
-    const to = new Date(Date.now() + LOOKAHEAD_MS).toISOString();
-    try {
-      const res = await fetch(`/api/econcal?from=${from}&to=${to}`);
-      if (!res.ok) return;
-      const d = await res.json();
-      setEvents(Array.isArray(d.events) ? (d.events as AlertEvent[]) : []);
-    } catch {
-      // Сеть моргнула — следующий опрос через POLL_MS.
-    }
-  }, []);
-
-  // Опрос календаря + догрузка при возвращении на вкладку (ноутбук спал —
-  // интервалы в фоне могли не отработать).
+  // При отключении уведомлений и размонтировании ответ больше не нужен.
   useEffect(() => {
     if (!enabled) return;
-    load();
+    const controller = new AbortController();
+    async function load() {
+      const from = new Date(Date.now() - 3600_000).toISOString();
+      const to = new Date(Date.now() + LOOKAHEAD_MS).toISOString();
+      try {
+        const res = await fetch(`/api/econcal?from=${from}&to=${to}`, { signal: controller.signal });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (!controller.signal.aborted) setEvents(Array.isArray(d.events) ? d.events : []);
+      } catch {
+        // Следующая попытка при обновлении вкладки или по таймеру.
+      }
+    }
+    void load();
     const iv = setInterval(load, POLL_MS);
     const onVisible = () => {
-      if (document.visibilityState === "visible") load();
+      if (document.visibilityState === "visible") void load();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      controller.abort();
       clearInterval(iv);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [enabled, load]);
+  }, [enabled]);
 
   // Часы: они же двигают обратный отсчёт в уже открытых окнах. Тикают и при
   // выключенных уведомлениях, если на экране висит окно (тестовое из настроек).

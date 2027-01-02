@@ -144,10 +144,7 @@ export default function AdminCollector() {
     };
   }, [load]);
 
-  // Пока данные не пришли, «сейчас» берём локальное — оно нужно лишь для
-  // подписи «обновлено N секунд назад» и сменится первым же ответом.
-  // eslint-disable-next-line react-hooks/purity -- fallback until data arrives
-  const now = data ? Date.parse(data.now) : Date.now();
+  const now = data ? Date.parse(data.now) : 0;
   const collectorFeeds = data?.collector.data?.feeds;
   const cFeedMap = useMemo(() => {
     const m = new Map<string, CollectorFeed>();
@@ -168,11 +165,15 @@ export default function AdminCollector() {
       .map(([minute, c]) => ({ minute, c }));
   }, [data]);
 
-  if (!data && !error) {
+  if (!data) {
+    if (error) return <p role="alert" className="mt-6 text-sm text-loss">{t("admin.collector.pollError", { e: error })}</p>;
     return <div className="mt-6 text-sm text-muted">{t("admin.loading")}</div>;
   }
 
   const col = data?.collector;
+  const collectorError = locale === "en"
+    ? col?.error?.replace("COLLECTOR_URL / COLLECTOR_METRICS_TOKEN не заданы", "COLLECTOR_URL / COLLECTOR_METRICS_TOKEN are not set").replace(/^collector ответил /, "Collector returned HTTP ")
+    : col?.error;
   const online = col?.ok && col.data?.healthy;
   const staleFeeds = (data?.feeds ?? []).filter((f) => {
     const lag = f.last_t ? now - Date.parse(f.last_t) : Infinity;
@@ -189,7 +190,7 @@ export default function AdminCollector() {
             <div className="font-medium text-loss">
               {t("admin.collector.staleBanner", {
                 n: staleFeeds.length,
-                total: data!.feeds.length,
+                total: data.feeds.length,
                 sec: Math.round(STALE_MS / 1000),
               })}
             </div>
@@ -247,7 +248,7 @@ export default function AdminCollector() {
             />
           </>
         )}
-        {!col?.ok && <span className="text-faint">{col?.error}</span>}
+        {!col?.ok && <span className="text-faint">{collectorError}</span>}
         {error && <span className="text-loss">{t("admin.collector.pollError", { e: error })}</span>}
         <span className="ml-auto flex items-center gap-1 text-faint text-xs">
           <RefreshCw size={12} className="animate-spin [animation-duration:3s]" /> {t("admin.collector.live")}
@@ -281,11 +282,11 @@ export default function AdminCollector() {
               </tr>
             </thead>
             <tbody>
-              {data!.feeds.map((f) => {
+              {data.feeds.map((f) => {
                 const key = `${f.symbol}|${f.exchange}`;
                 const cf = cFeedMap.get(key);
                 const fresh = agoLabel(f.last_t, now, t);
-                const isSel = selected === key || (!selected && data!.preview?.symbol === f.symbol && data!.preview?.exchange === f.exchange);
+                const isSel = selected === key || (!selected && data.preview?.symbol === f.symbol && data.preview?.exchange === f.exchange);
                 return (
                   <tr key={key} className="border-b border-border/50 last:border-0 hover:bg-surface-2/50">
                     <td className="px-5 py-2.5 font-medium whitespace-nowrap">
@@ -328,7 +329,7 @@ export default function AdminCollector() {
                   </tr>
                 );
               })}
-              {data!.feeds.length === 0 && (
+              {data.feeds.length === 0 && (
                 <tr>
                   <td colSpan={9} className="px-5 py-8 text-center text-muted">
                     {t("admin.collector.empty")}
@@ -345,14 +346,14 @@ export default function AdminCollector() {
         <div className="card p-5">
           <div className="flex items-center justify-between">
             <div className="text-sm font-medium">{t("admin.collector.previewTitle")}</div>
-            {data!.preview && (
+            {data.preview && (
               <div className="text-xs text-faint">
-                {data!.preview.symbol} · {data!.preview.exchange}
+                {data.preview.symbol} · {data.preview.exchange}
               </div>
             )}
           </div>
-          {data!.preview && data!.preview.bins.length > 0 ? (
-            <DepthPreview bins={data!.preview.bins} />
+          {data.preview && data.preview.bins.length > 0 ? (
+            <DepthPreview bins={data.preview.bins} />
           ) : (
             <div className="mt-6 text-sm text-muted">{t("admin.collector.previewEmpty")}</div>
           )}
@@ -362,7 +363,7 @@ export default function AdminCollector() {
         <div className="card p-5">
           <div className="text-sm font-medium">{t("admin.collector.related")}</div>
           <div className="mt-4 space-y-3">
-            {data!.tableStats.map((ts) => {
+            {data.tableStats.map((ts) => {
               const fresh = agoLabel(ts.last_t, now, t);
               const label =
                 ts.tbl === "ObDepthMinute"
@@ -429,6 +430,8 @@ function RetentionSpan({ label, age, t }: { label: string; age: RetentionAge; t:
 // Вертикальная полоса глубины: для каждого ценового бина — bid (зелёный) слева
 // и ask (красный) справа от центра, длина пропорциональна объёму.
 function DepthPreview({ bins }: { bins: PreviewBin[] }) {
+  const { locale } = useI18n();
+  const number = new Intl.NumberFormat(locale, { maximumSignificantDigits: 12, useGrouping: false });
   const sorted = [...bins].sort((a, b) => b.price - a.price);
   const max = Math.max(...bins.map((b) => Math.max(b.bidVol, b.askVol)), 1);
   return (
@@ -439,15 +442,15 @@ function DepthPreview({ bins }: { bins: PreviewBin[] }) {
             <div
               className="h-3 rounded-l-sm bg-profit/70"
               style={{ width: `${(b.bidVol / max) * 100}%` }}
-              title={`bid ${b.bidVol}`}
+              title={`${locale === "ru" ? "Покупка" : "Bid"} ${number.format(b.bidVol)}`}
             />
           </div>
-          <span className="w-20 text-center text-faint">{b.price}</span>
+          <span className="w-20 text-center text-faint">{number.format(b.price)}</span>
           <div className="flex-1">
             <div
               className="h-3 rounded-r-sm bg-loss/70"
               style={{ width: `${(b.askVol / max) * 100}%` }}
-              title={`ask ${b.askVol}`}
+              title={`${locale === "ru" ? "Продажа" : "Ask"} ${number.format(b.askVol)}`}
             />
           </div>
         </div>

@@ -49,7 +49,7 @@ export async function POST(req: Request) {
 
   try {
     const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing) return badRequest("Пользователь с таким email уже существует");
+    if (existing) return badRequest("Пользователь с таким email уже существует", { code: "EMAIL_TAKEN" });
 
     const user = await prisma.user.create({
       data: { email, password: await hashPassword(password), name: name ?? null },

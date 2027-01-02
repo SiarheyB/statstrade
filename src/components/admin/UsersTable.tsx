@@ -1,5 +1,6 @@
 "use client";
 
+import { adminError } from "@/components/admin/adminLabels";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -55,7 +56,7 @@ export default function UsersTable({ rows }: { rows: Row[] }) {
         body: JSON.stringify({ id: r.id, action: "reset2fa" }),
       });
       const json = await res.json();
-      if (!res.ok) alert(json.error ?? t("admin.users.error"));
+      if (!res.ok) alert(adminError(locale, json.error, t("admin.users.error")));
       else router.refresh();
     } finally {
       setBusy(null);
@@ -68,7 +69,7 @@ export default function UsersTable({ rows }: { rows: Row[] }) {
     try {
       const res = await fetch(`/api/admin/users?id=${r.id}`, { method: "DELETE" });
       const json = await res.json();
-      if (!res.ok) alert(json.error ?? t("admin.users.error"));
+      if (!res.ok) alert(adminError(locale, json.error, t("admin.users.error")));
       else router.refresh();
     } finally {
       setBusy(null);
@@ -136,7 +137,7 @@ export default function UsersTable({ rows }: { rows: Row[] }) {
                             title={c.email ?? undefined}
                             className="inline-flex items-center gap-1 text-[10px] text-profit bg-profit/10 border border-profit/30 rounded px-1.5 py-0.5 whitespace-nowrap"
                           >
-                            <HardDrive size={10} /> {CLOUD_PROVIDER_LABELS[c.provider] ?? c.provider}
+                            <HardDrive size={10} /> {locale === "en" && c.provider === "yandex_disk" ? "Yandex Disk" : CLOUD_PROVIDER_LABELS[c.provider] ?? c.provider}
                           </span>
                         ))}
                       </div>

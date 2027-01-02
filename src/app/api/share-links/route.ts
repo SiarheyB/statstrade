@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getAuthUser, unauthorized, badRequest, serverError } from "@/lib/api";
 import { getFeatureConfig } from "@/lib/featureConfig";
-import { expiryFrom, generateShareToken, isExpired, parseRangeDate, TTL_MAX, TTL_UNITS } from "@/lib/mentorShare";
+import { expiryFrom, generateShareToken, parseRangeDate, TTL_MAX, TTL_UNITS } from "@/lib/mentorShare";
 
 function featureDisabled() {
   return NextResponse.json({ error: "Функция отключена" }, { status: 404 });

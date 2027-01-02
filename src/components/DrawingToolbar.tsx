@@ -13,6 +13,7 @@ import TimeframeRail from "@/components/TimeframeRail";
 export type { DrawingToolType };
 
 type Props = {
+  locale?: "ru" | "en";
   activeTool: DrawingToolType | null;
   onSelectTool: (tool: DrawingToolType | null) => void;
   magnet: boolean;
@@ -38,14 +39,15 @@ type Props = {
   onSelectTimeframe?: (tf: string) => void;
 };
 
-const TOOLS: { type: DrawingToolType; label: string; icon: React.ReactNode }[] = [
-  { type: "trend_line", label: "Трендовая", icon: <TrendingUp size={14} /> },
-  { type: "horizontal_line", label: "Горизонт. линия", icon: <Minus size={14} /> },
-  { type: "horizontal_ray", label: "Горизонт. луч", icon: <ArrowRight size={14} /> },
-  { type: "rectangle", label: "Прямоугольник", icon: <Square size={14} /> },
+const TOOLS: { type: DrawingToolType; label: string; english: string; icon: React.ReactNode }[] = [
+  { type: "trend_line", label: "Трендовая", english: "Trend line", icon: <TrendingUp size={14} /> },
+  { type: "horizontal_line", label: "Горизонт. линия", english: "Horizontal line", icon: <Minus size={14} /> },
+  { type: "horizontal_ray", label: "Горизонт. луч", english: "Horizontal ray", icon: <ArrowRight size={14} /> },
+  { type: "rectangle", label: "Прямоугольник", english: "Rectangle", icon: <Square size={14} /> },
 ];
 
-export default function DrawingToolbar({ activeTool, onSelectTool, magnet, onToggleMagnet, showDrawings, onToggleShowDrawings, locked, onToggleLocked, canUndoMove, onUndoMove, overlay = false, timeframes, activeTimeframe, onSelectTimeframe }: Props) {
+export default function DrawingToolbar({ locale = "ru", activeTool, onSelectTool, magnet, onToggleMagnet, showDrawings, onToggleShowDrawings, locked, onToggleLocked, canUndoMove, onUndoMove, overlay = false, timeframes, activeTimeframe, onSelectTimeframe }: Props) {
+  const en = locale === "en";
   const showTimeframes = !!timeframes?.length && !!onSelectTimeframe;
   return (
     <div
@@ -64,7 +66,7 @@ export default function DrawingToolbar({ activeTool, onSelectTool, magnet, onTog
               ? "bg-accent/20 text-accent border border-accent/40"
               : "text-muted hover:text-fg hover:bg-bg-muted border border-transparent"
           }`}
-          title={tool.label}
+          title={en ? tool.english : tool.label}
         >
           {tool.icon}
         </button>
@@ -79,7 +81,7 @@ export default function DrawingToolbar({ activeTool, onSelectTool, magnet, onTog
             ? "bg-accent/20 text-accent border border-accent/40"
             : "text-muted hover:text-fg hover:bg-bg-muted border border-transparent"
         }`}
-        title={magnet ? "Привязка к свечам (вкл)" : "Привязка к свечам (выкл)"}
+        title={en ? (magnet ? "Snap to candles (on)" : "Snap to candles (off)") : magnet ? "Привязка к свечам (вкл)" : "Привязка к свечам (выкл)"}
       >
         <Magnet size={14} />
       </button>
@@ -91,7 +93,7 @@ export default function DrawingToolbar({ activeTool, onSelectTool, magnet, onTog
             ? "bg-accent/20 text-accent border border-accent/40"
             : "text-muted hover:text-fg hover:bg-bg-muted border border-transparent"
         }`}
-        title={showDrawings ? "Скрыть рисунки" : "Показать рисунки"}
+        title={en ? (showDrawings ? "Hide drawings" : "Show drawings") : showDrawings ? "Скрыть рисунки" : "Показать рисунки"}
       >
         {showDrawings ? <Eye size={14} /> : <EyeOff size={14} />}
       </button>
@@ -103,7 +105,7 @@ export default function DrawingToolbar({ activeTool, onSelectTool, magnet, onTog
             ? "bg-accent/20 text-accent border border-accent/40"
             : "text-muted hover:text-fg hover:bg-bg-muted border border-transparent"
         }`}
-        title={locked ? "Рисунки заблокированы (нельзя перетащить/удалить)" : "Заблокировать рисунки"}
+        title={en ? (locked ? "Unlock drawings" : "Lock drawings") : locked ? "Рисунки заблокированы (нельзя перетащить/удалить)" : "Заблокировать рисунки"}
       >
         {locked ? <Lock size={14} /> : <Unlock size={14} />}
       </button>
@@ -116,7 +118,7 @@ export default function DrawingToolbar({ activeTool, onSelectTool, magnet, onTog
             ? "text-muted hover:text-fg hover:bg-bg-muted border border-transparent"
             : "text-faint/40 border border-transparent cursor-not-allowed"
         }`}
-        title="Вернуть рисунок на прежнее место"
+        title={en ? "Undo last move" : "Вернуть рисунок на прежнее место"}
       >
         <Undo2 size={14} />
       </button>

@@ -708,7 +708,9 @@ describe('OrderflowPage', () => {
   it('shows slider help on entry without a timer, canvas redraw or request, and hides it during dragging', async () => {
     render(<InstantTooltips />);
     const canvas = await renderPage();
-    const repaints = vi.spyOn(canvas, 'getContext');
+    // Vitest 4 переиспользует vi.fn прототипа. Нужен счётчик именно этого холста.
+    const repaints = vi.fn(canvas.getContext.bind(canvas));
+    Object.defineProperty(canvas, 'getContext', { value: repaints, configurable: true });
     const requests = vi.mocked(fetch).mock.calls.length;
     const slider = screen.getByRole('slider', {name:'Порог |Z|'});
     const label = slider.closest('label')!;
@@ -861,7 +863,7 @@ describe('OrderflowPage', () => {
       stubCanvasRect(canvas);
       const ctx = canvas.getContext('2d')!;
       ctx.fillRect = () => { fills[i].push(String(ctx.fillStyle)); };
-      vi.spyOn(canvas,'getContext').mockReturnValue(ctx);
+      Object.defineProperty(canvas, 'getContext', { value: () => ctx, configurable: true });
     });
     const count = vi.mocked(fetch).mock.calls.length;
     try {

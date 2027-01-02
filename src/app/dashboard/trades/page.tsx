@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardLoad } from "../useDashboardLoad";
+
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpDown, ArrowUp, ArrowDown, FileDown, RefreshCw, AlertTriangle, ChevronRight, Layers, Unlink, Minus } from "lucide-react";
 import type { SerializedTrade, AccountSummary } from "@/lib/types";
@@ -21,6 +23,8 @@ import { downloadCsv, dateStamp } from "@/lib/export";
 import SearchSelect from "@/components/SearchSelect";
 import { Select } from "@/components/Select";
 import { Pagination } from "@/components/Pagination";
+import { accountLabel, annotationLabel } from "@/lib/annotations";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import { zonedParts, zonedDateToUtcMs } from "@/lib/timezone";
 import { useSync } from "@/components/SyncProvider";
@@ -63,17 +67,16 @@ type TagOptions = {
 };
 
 // Short market label for the table/exports.
-function marketShort(market: string): string {
+function marketShort(market: string) {
   if (market === "spot") return "spot";
   if (market === "forex" || market === "metal" || market === "cfd") return "forex";
-  return "perp";
+  return "futures";
 }
 
 export default function TradesPage() {
-  const { t, timezone } = useI18n();
-  const { anySyncing, completedAt, syncAll } = useSync();
+  const { t, timezone, locale } = useI18n();
+  const { anySyncing, completedAt, syncAll, readOnly } = useSync();
   const [data, setData] = useState<TradesResponse | null>(null);
-  const [loading, setLoading] = useState(true);
   // Словари фильтров приходят из своих эндпоинтов, а не вместе со сделками:
   // от страницы/фильтров они не зависят и перезапрашивать их незачем.
   const [symbols, setSymbols] = useState<string[]>([]);
@@ -181,74 +184,59 @@ export default function TradesPage() {
      dateFromFilter, dateToFilter, timezone],
   );
 
-  const loadId = useRef(0);
+  const haveSymbols = useRef(false);
   const unsaved = useRef(new Map<string, Ann>());
   const saving = useRef(new Set<string>());
   const [failed, setFailed] = useState<string[]>([]);
-  const [loadError, setLoadError] = useState(false);
-  const load = useCallback(async () => {
-    const id = ++loadId.current;
+  const request = useCallback(async (signal: AbortSignal) => {
     const pending = new Set(unsaved.current.keys());
-    setLoadError(false);
-    setLoading(true);
     // Список тикеров для фильтра требует прохода по всем сделкам, поэтому
     // просим его только один раз — пока он ещё не загружен.
-    const withMeta: Record<string, string> = symbols.length === 0 ? { withMeta: "1" } : {};
-    try {
-      const res = await fetch(`/api/trades?${queryParams(withMeta)}`);
-      if (!res.ok) throw Error();
-      const d: TradesResponse = await res.json();
-      if (id !== loadId.current) return;
-      for (const key of unsaved.current.keys()) pending.add(key);
-      setData(d);
-      setMergeOpen(false);
-      setMergeError(null);
-      // После смены страницы или фильтров скрытые позиции не должны
-      // участвовать в объединении вместе с новым выбором.
-      setSelected((prev) => prev.size === 0 ? prev : new Set(
-        d.trades.filter((tr) => prev.has(tr.id) && isMergeable(tr)).map((tr) => tr.id),
-      ));
-      if (d.symbols) setSymbols(d.symbols);
-      // Аннотации накапливаем по мере просмотра страниц: правки ниже пишутся в
-      // это же состояние, поэтому затирать его целиком нельзя.
-      setAnn((prev) => {
-        const next = { ...prev };
-        for (const tr of d.trades) {
-          if (pending.has(tr.id)) continue;
-          next[tr.id] = {
-            entryPoint: tr.entryPoint,
-            entryType: tr.entryType,
-            mistake: tr.mistake,
-            pattern: tr.pattern,
-            stopLoss: tr.stopLoss,
-            riskAmount: tr.riskAmount,
-            riskPct: tr.riskPct,
-            breakeven: tr.breakeven,
-            note: tr.note,
-          };
-        }
-        return next;
-      });
-      // images (imageUrl/imageProvider overrides) НЕ трогаем на каждый load() —
-      // imageOf() и так падает обратно на tr.imageUrl/tr.imageProvider из
-      // свежих данных, когда явного оверрайда нет. Сбрасывать его здесь
-      // затирало бы только что загруженную ссылку, если load() перезапустится
-      // (например, из-за фонового автосинка) сразу после аплоада.
-    } catch {
-      if (id === loadId.current) setLoadError(true);
-    } finally {
-      if (id === loadId.current) setLoading(false);
+    const withMeta: Record<string, string> = !haveSymbols.current ? { withMeta: "1" } : {};
+    const res = await fetch(`/api/trades?${queryParams(withMeta)}`, { signal });
+    if (!res.ok) throw Error();
+    const d: TradesResponse = await res.json();
+    if (signal.aborted) return;
+    for (const key of unsaved.current.keys()) pending.add(key);
+    setData(d);
+    setMergeOpen(false);
+    setMergeError(null);
+    // После смены страницы или фильтров скрытые позиции не должны
+    // участвовать в объединении вместе с новым выбором.
+    setSelected((prev) => prev.size === 0 ? prev : new Set(
+      d.trades.filter((tr) => prev.has(tr.id) && isMergeable(tr)).map((tr) => tr.id),
+    ));
+    if (d.symbols) {
+      haveSymbols.current = d.symbols.length > 0;
+      setSymbols(d.symbols);
     }
-    // symbols намеренно НЕ в зависимостях: иначе первая же загрузка (которая их
-    // и проставляет) немедленно вызвала бы вторую.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Аннотации накапливаем по мере просмотра страниц: правки ниже пишутся в
+    // это же состояние, поэтому затирать его целиком нельзя.
+    setAnn((prev) => {
+      const next = { ...prev };
+      for (const tr of d.trades) {
+        if (pending.has(tr.id)) continue;
+        next[tr.id] = {
+          entryPoint: tr.entryPoint,
+          entryType: tr.entryType,
+          mistake: tr.mistake,
+          pattern: tr.pattern,
+          stopLoss: tr.stopLoss,
+          riskAmount: tr.riskAmount,
+          riskPct: tr.riskPct,
+          breakeven: tr.breakeven,
+          note: tr.note,
+        };
+      }
+      return next;
+    });
+    // images (imageUrl/imageProvider overrides) НЕ трогаем на каждый load() —
+    // imageOf() и так падает обратно на tr.imageUrl/tr.imageProvider из
+    // свежих данных, когда явного оверрайда нет. Сбрасывать его здесь
+    // затирало бы только что загруженную ссылку, если load() перезапустится
+    // (например, из-за фонового автосинка) сразу после аплоада.
   }, [queryParams]);
-
-  // Общая загрузка для первого показа, фильтров и завершения синхронизации.
-  // Отдельный эффект с completedAt повторял каждый запрос после первого синка.
-  useEffect(() => {
-    void load();
-  }, [load, completedAt]);
+  const { loading, failed: loadError, reload: load } = useDashboardLoad(request, { revision: completedAt });
 
   // Словари тегов и счета живут в своих эндпоинтах и от фильтров не зависят —
   // грузим один раз.
@@ -269,13 +257,14 @@ export default function TradesPage() {
   // /api/trade-images сам выберет, куда грузить (см. PROVIDER_PRIORITY).
   useEffect(() => {
     (async () => {
+      if (readOnly) return;
       const [gdrive, ydisk] = await Promise.all([
         fetch("/api/integrations/google-drive").then((r) => (r.ok ? r.json() : null)).catch(() => null),
         fetch("/api/integrations/yandex-disk").then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       setCloudConnected(gdrive?.connected === true || ydisk?.connected === true);
     })();
-  }, []);
+  }, [readOnly]);
 
   function imageOf(tr: SerializedTrade): { url: string | null; provider: string | null; publicUrl: string | null } {
     return tr.id in images
@@ -325,6 +314,7 @@ export default function TradesPage() {
   // Поэтому патч накладывается на АКТУАЛЬНОЕ состояние (annRef), а base нужен
   // лишь как начальное значение для строки, которую ещё не правили.
   function saveAnn(tradeKey: string, base: Ann, patch: Partial<Ann>) {
+    if (readOnly) return;
     const next = { ...(annRef.current[tradeKey] ?? base), ...patch };
     annRef.current = { ...annRef.current, [tradeKey]: next };
     setAnn((prev) => ({ ...prev, [tradeKey]: next }));
@@ -363,8 +353,8 @@ export default function TradesPage() {
   // "spot"/"perp"/"forex" ничего не говорит о том, у какого брокера/биржи
   // сделка. Тип рынка при этом виден по бирже: crypto-биржа = spot/perp,
   // форекс-счёт = forex/metal/cfd.
-  const accountLabel = (accountId: string): string =>
-    accounts.find((a) => a.id === accountId)?.label ?? "—";
+  const labelForAccount = (accountId: string): string =>
+    accountLabel(accounts.find((a) => a.id === accountId)?.label ?? "—", locale);
 
   // R сделки. Если у счёта задан 1R, R = P&L / 1R, и берётся он ТОЛЬКО с
   // сервера (tr.rr): там 1R — тот, что действовал на момент закрытия сделки
@@ -448,7 +438,7 @@ export default function TradesPage() {
     reason === "mixedAccounts" || reason === "mixedMarkets" ||
     reason === "mixedSymbols" || reason === "mixedSides"
       ? t(`trades.group.${reason}`)
-      : reason;
+      : reason === "error" ? t("common.error") : reason ? apiMessage(reason, locale) : null;
 
   function toggleSelected(id: string) {
     setMergeError(null);
@@ -571,8 +561,8 @@ export default function TradesPage() {
         (image.url ? (image.url.startsWith("/") ? `${window.location.origin}${image.url}` : image.url) : "");
       return [
         fmtSymbol(tr.symbol),
-        tr.side === "long" ? "Long" : "Short",
-        marketShort(tr.market),
+        t(tr.side === "long" ? "dash.long" : "dash.short"),
+        t(`dash.${marketShort(tr.market)}`),
         fmtDate(tr.entryTime),
         fmtDate(tr.exitTime),
         Math.round(tr.durationMs / 60000),
@@ -598,10 +588,10 @@ export default function TradesPage() {
         resultLabel(tr.result),
         tr.pips ?? "",
         tr.swap ?? "",
-        a.pattern ?? "",
-        a.entryPoint ?? "",
-        a.entryType ?? "",
-        a.mistake ?? "",
+        annotationLabel(a.pattern ?? "", locale),
+        annotationLabel(a.entryPoint ?? "", locale),
+        annotationLabel(a.entryType ?? "", locale),
+        annotationLabel(a.mistake ?? "", locale),
         imageLink,
       ];
     });
@@ -620,7 +610,7 @@ export default function TradesPage() {
         <div className="flex gap-2">
           <button
             onClick={() => syncAll()}
-            disabled={anySyncing}
+            disabled={readOnly || anySyncing}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent/15 text-accent text-sm hover:bg-accent/25 disabled:opacity-60"
           >
             <RefreshCw size={14} className={anySyncing ? "animate-spin" : ""} />
@@ -640,7 +630,7 @@ export default function TradesPage() {
       <div className="flex flex-wrap gap-2 mb-4">
         <Select className={SELECT} value={accountFilter} onChange={(e) => { setAccountFilter(e.target.value); setPage(0); }}>
           <option value="all">{t("trades.allAccounts")}</option>
-          {accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+          {accounts.map((a) => <option key={a.id} value={a.id}>{accountLabel(a.label, locale)}</option>)}
         </Select>
         <SearchSelect
           value={symbolFilter}
@@ -659,8 +649,8 @@ export default function TradesPage() {
         </Select>
         <Select className={SELECT} value={sideFilter} onChange={(e) => { setSideFilter(e.target.value); setPage(0); }}>
           <option value="all">{t("trades.allSides")}</option>
-          <option value="long">Long</option>
-          <option value="short">Short</option>
+          <option value="long">{t("dash.long")}</option>
+          <option value="short">{t("dash.short")}</option>
         </Select>
         <Select className={SELECT} value={resultFilter} onChange={(e) => { setResultFilter(e.target.value); setPage(0); }}>
           <option value="all">{t("trades.allResults")}</option>
@@ -670,22 +660,22 @@ export default function TradesPage() {
         </Select>
         <Select className={SELECT} value={epFilter} onChange={(e) => { setEpFilter(e.target.value); setPage(0); }}>
           <option value="all">{t("dash.allEntryPoints")}</option>
-          {epOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+          {epOptions.map((s) => <option key={s} value={s}>{annotationLabel(s, locale)}</option>)}
           <option value={UNSET}>{t("common.unset")}</option>
         </Select>
         <Select className={SELECT} value={etFilter} onChange={(e) => { setEtFilter(e.target.value); setPage(0); }}>
           <option value="all">{t("dash.allEntryTypes")}</option>
-          {etOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+          {etOptions.map((s) => <option key={s} value={s}>{annotationLabel(s, locale)}</option>)}
           <option value={UNSET}>{t("common.unset")}</option>
         </Select>
         <Select className={SELECT} value={ptFilter} onChange={(e) => { setPtFilter(e.target.value); setPage(0); }}>
           <option value="all">{t("dash.allPatterns")}</option>
-          {ptOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+          {ptOptions.map((s) => <option key={s} value={s}>{annotationLabel(s, locale)}</option>)}
           <option value={UNSET}>{t("common.unset")}</option>
         </Select>
         <Select className={SELECT} value={mtFilter} onChange={(e) => { setMtFilter(e.target.value); setPage(0); }}>
           <option value="all">{t("dash.allMistakes")}</option>
-          {mtOptions.map((s) => <option key={s} value={s}>{s}</option>)}
+          {mtOptions.map((s) => <option key={s} value={s}>{annotationLabel(s, locale)}</option>)}
           <option value={UNSET}>{t("common.unset")}</option>
         </Select>
         <div className="flex items-center gap-1.5">
@@ -739,7 +729,7 @@ export default function TradesPage() {
                 (grid), и её ширина попадала в тот же auto-layout, что и
                 обычные ячейки. На узком экране (ноутбук) свободного места
                 нет, перераспределять нечего — поэтому там бага не было видно. */}
-            <table className="w-full text-sm table-fixed">
+            <table className="w-full min-w-[1140px] text-sm table-fixed">
               <colgroup>
                 {/* Чекбокс выбора и стрелка разворота живут в ОДНОЙ ячейке.
                     Отдельная колонка под чекбокс в table-fixed растягивалась
@@ -747,20 +737,18 @@ export default function TradesPage() {
                     дают 100%, и лишняя колонка забирала место сверх этого. */}
                 <col className="w-[5%]" />
                 <col className="w-[9%]" />
-                <col className="w-[3%]" />
-                <col className="w-[10%]" />
-                <col className="w-[8%]" />
-                <col className="w-[8%]" />
-                <col className="w-[5%]" />
-                <col className="w-[7%]" />
-                <col className="w-[7%]" />
-                <col className="w-[8%]" />
-                {/* «Доходность %» с иконкой сортировки шире 7% и наезжала на
-                    «Чистый P&L» (заголовки в nowrap). */}
+                <col className="w-[4%]" />
                 <col className="w-[9%]" />
                 <col className="w-[8%]" />
                 <col className="w-[8%]" />
+                <col className="w-[6%]" />
+                <col className="w-[8%]" />
+                <col className="w-[8%]" />
+                <col className="w-[8%]" />
                 <col className="w-[7%]" />
+                <col className="w-[8%]" />
+                <col className="w-[6%]" />
+                <col className="w-[6%]" />
               </colgroup>
               <thead>
                 <tr className="text-xs text-muted border-b border-border">
@@ -801,7 +789,7 @@ export default function TradesPage() {
                   const moneyTone = (v: number) =>
                     be ? "text-muted" : v >= 0 ? "text-profit" : "text-loss";
                   const expanded = expandedId === tr.id;
-                  const mergeable = isMergeable(tr);
+                  const mergeable = !readOnly && isMergeable(tr);
                   return (
                     <Fragment key={tr.id}>
                     <tr
@@ -826,7 +814,7 @@ export default function TradesPage() {
                           <ChevronRight size={14} className={`shrink-0 transition ${expanded ? "rotate-90 text-fg" : ""}`} />
                         </span>
                       </td>
-                      <td className="px-3 py-2 font-medium">
+                      <td className="px-1.5 py-2 font-medium">
                         {/* flex-wrap: колонка фиксированной ширины, на узком экране
                             значок «×N» уходит на вторую строку, а не наезжает
                             на соседний столбец (Л/Ш). */}
@@ -837,7 +825,7 @@ export default function TradesPage() {
                             </span>
                           )}
                           <span
-                            className="border-b border-dotted border-faint/50"
+                            className="border-b border-dotted border-faint/50 [overflow-wrap:anywhere]"
                             onMouseEnter={(e) => onTickerEnter(e, tr)}
                             onMouseLeave={onTickerLeave}
                           >
@@ -878,26 +866,26 @@ export default function TradesPage() {
                           )}
                         </span>
                       </td>
-                      <td className="px-3 py-2"><SideBadge side={tr.side} /></td>
-                      <td className="px-3 py-2 text-xs text-faint truncate" title={accountLabel(tr.accountId)}>
-                        {accountLabel(tr.accountId)}
+                      <td className="px-1.5 py-2"><SideBadge side={tr.side} /></td>
+                      <td className="px-1.5 py-2 text-xs text-muted truncate" title={labelForAccount(tr.accountId)}>
+                        {labelForAccount(tr.accountId)}
                       </td>
-                      <td className="px-3 py-2 text-muted whitespace-nowrap text-center leading-tight">
+                      <td className="px-1.5 py-2 text-muted whitespace-nowrap text-center leading-tight">
                         <div>{fmtDate(tr.entryTime)}</div>
-                        <div className="text-[10px] text-faint/70">{fmtTime(tr.entryTime, timezone)}</div>
+                        <div className="text-[10px] text-muted">{fmtTime(tr.entryTime, timezone)}</div>
                       </td>
-                      <td className="px-3 py-2 text-muted whitespace-nowrap text-center leading-tight">
+                      <td className="px-1.5 py-2 text-muted whitespace-nowrap text-center leading-tight">
                         <div>{fmtDate(tr.exitTime)}</div>
-                        <div className="text-[10px] text-faint/70">{fmtTime(tr.exitTime, timezone)}</div>
+                        <div className="text-[10px] text-muted">{fmtTime(tr.exitTime, timezone)}</div>
                       </td>
-                      <td className="px-3 py-2 text-muted">{fmtDuration(tr.durationMs)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-muted">{tr.lots != null ? fmtNumSmart(tr.lots, 2) : fmtNumSmart(tr.qty, 4)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-muted">{fmtPrice(tr.entryPrice)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-muted">{fmtPrice(tr.exitPrice)}</td>
-                      <td className={`px-3 py-2 text-right tabular-nums ${moneyTone(tr.returnPct)}`}>{fmtPct(tr.returnPct)}</td>
-                      <td className={`px-3 py-2 text-right tabular-nums font-medium ${moneyTone(tr.netPnl)}`}>{fmtUsd(tr.netPnl, { sign: true })}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-muted">{fmtUsd(tr.fees)}</td>
-                      <td className={`px-3 py-2 text-right tabular-nums ${rr == null ? "text-faint" : moneyTone(rr)}`}>{fmtRR(rr)}</td>
+                      <td className="px-1.5 py-2 text-muted">{fmtDuration(tr.durationMs)}</td>
+                      <td className="px-1.5 py-2 text-right tabular-nums text-[13px] [overflow-wrap:anywhere] text-muted">{tr.lots != null ? fmtNumSmart(tr.lots, 2) : fmtNumSmart(tr.qty, 4)}</td>
+                      <td className="px-1.5 py-2 text-right tabular-nums text-[13px] [overflow-wrap:anywhere] text-muted">{fmtPrice(tr.entryPrice)}</td>
+                      <td className="px-1.5 py-2 text-right tabular-nums text-[13px] [overflow-wrap:anywhere] text-muted">{fmtPrice(tr.exitPrice)}</td>
+                      <td className={`px-1.5 py-2 text-right tabular-nums text-[13px] [overflow-wrap:anywhere] ${moneyTone(tr.returnPct)}`}>{fmtPct(tr.returnPct)}</td>
+                      <td className={`px-1.5 py-2 text-right tabular-nums text-[13px] [overflow-wrap:anywhere] font-medium ${moneyTone(tr.netPnl)}`}>{fmtUsd(tr.netPnl, { sign: true })}</td>
+                      <td className="px-1.5 py-2 text-right tabular-nums text-[13px] [overflow-wrap:anywhere] text-muted">{fmtUsd(tr.fees)}</td>
+                      <td className={`px-1.5 py-2 text-right tabular-nums text-[13px] [overflow-wrap:anywhere] ${rr == null ? "text-faint" : moneyTone(rr)}`}>{fmtRR(rr)}</td>
                     </tr>
                     {expanded && (
                       <tr className="border-b border-border bg-surface-2/20">
@@ -920,7 +908,7 @@ export default function TradesPage() {
                               )}
                               <button
                                 onClick={() => ungroup(tr.id)}
-                                disabled={merging}
+                                disabled={readOnly || merging}
                                 className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-muted hover:text-fg disabled:opacity-50"
                               >
                                 <Unlink size={12} />
@@ -928,6 +916,7 @@ export default function TradesPage() {
                               </button>
                             </div>
                           )}
+                          <fieldset disabled={readOnly} className="min-w-0">
                           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                             {tr.lots != null && (
                               <>
@@ -1021,7 +1010,7 @@ export default function TradesPage() {
                             <DetailField label={t("trades.col.mistake")}>
                               <AnnSelect value={a.mistake} options={mtOptions} onChange={(v) => saveAnn(tr.id, a, { mistake: v })} />
                             </DetailField>
-                            <DetailField label={t("trades.col.image")}>
+                            {!readOnly && <DetailField label={t("trades.col.image")}>
                               <TradeImageCell
                                 tradeKey={tr.id}
                                 symbol={tr.symbol}
@@ -1034,12 +1023,13 @@ export default function TradesPage() {
                                 onDeleted={() => setImages((prev) => ({ ...prev, [tr.id]: { url: null, provider: null, publicUrl: null } }))}
                                 onPreview={() => setPreviewTradeId(tr.id)}
                               />
-                            </DetailField>
+                            </DetailField>}
                           </div>
                           <div className="mt-4">
                             <div className="text-xs text-faint mb-1">{t("trades.comment")}</div>
                             <NoteInput value={a.note} onSave={(v) => saveAnn(tr.id, a, { note: v })} />
                           </div>
+                          </fieldset>
                           {/* Позиции, свёрнутые в эту сделку — как в отчёте
                               брокера. Отдельной таблицей под описанием: в самом
                               списке сделок сетка занимает одну строку. */}
@@ -1154,19 +1144,19 @@ export default function TradesPage() {
           className="fixed z-50"
           style={{
             left: Math.max(8, Math.min(chart.x + 16, window.innerWidth - 372)),
-            top: Math.max(8, Math.min(chart.y + 16, window.innerHeight - 290)),
+            top: Math.max(8, Math.min(chart.y + 16, window.innerHeight - 330)),
           }}
           onMouseEnter={onPopupEnter}
           onMouseLeave={onPopupLeave}
         >
-          <div className="card border-border-strong p-3 w-[360px] shadow-2xl">
+          <div className="rounded-xl border border-border-strong bg-surface p-3 w-[360px] max-w-[calc(100vw-16px)] shadow-2xl">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-medium">{fmtSymbol(chart.trade.symbol)}</span>
               <SideBadge side={chart.trade.side} />
             </div>
             <TradeChart trade={{ ...chart.trade, stopLoss: annOf(chart.trade).stopLoss }} />
             <div className="mt-2 flex items-center justify-between text-xs">
-              <span className="text-faint">
+              <span className="text-muted">
                 {fmtDate(chart.trade.entryTime)} {fmtTime(chart.trade.entryTime, timezone)} → {fmtDate(chart.trade.exitTime)} {fmtTime(chart.trade.exitTime, timezone)}
               </span>
               <span className={chart.trade.netPnl >= 0 ? "text-profit" : "text-loss"}>
@@ -1202,6 +1192,7 @@ function AnnSelect({
   options: string[];
   onChange: (v: string | null) => void;
 }) {
+  const { locale } = useI18n();
   const opts = value && !options.includes(value) ? [value, ...options] : options;
   return (
     <Select
@@ -1211,7 +1202,7 @@ function AnnSelect({
     >
       <option value="">—</option>
       {opts.map((o) => (
-        <option key={o} value={o}>{o}</option>
+        <option key={o} value={o}>{annotationLabel(o, locale)}</option>
       ))}
     </Select>
   );
@@ -1428,11 +1419,13 @@ function Th({
 }
 
 function SideBadge({ side }: { side: string }) {
+  const { locale } = useI18n();
   const long = side === "long";
+  const label = locale === "ru" ? (long ? "Л" : "Ш") : (long ? "L" : "S");
   return (
     <span className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs font-medium ${long ? "bg-profit/15 text-profit" : "bg-loss/15 text-loss"}`}>
       {long ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
-      <Term name={long ? "Long" : "Short"}>{long ? "L" : "S"}</Term>
+      <Term name={long ? "Long" : "Short"}>{label}</Term>
     </span>
   );
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { LogTable } from "../components/LogTable";
 
@@ -56,3 +56,5 @@ describe("LogTable", () => {
     expect(screen.getByText(/Выбрано: 1/)).toBeInTheDocument();
   });
 });
+
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => ({ locale: "ru" }) }));

@@ -10,6 +10,7 @@ const eslintConfig = defineConfig([
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",
+    "coverage/**", // Generated HTML and JavaScript from Vitest coverage.
     "build/**",
     "next-env.d.ts",
     // Разовые CLI-утилиты на Node (CommonJS by design): проверять их правилами

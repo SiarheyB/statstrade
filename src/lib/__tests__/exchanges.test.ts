@@ -44,7 +44,7 @@ vi.mock("ccxt", () => {
   };
 
   const ctorFor = (id: string) =>
-    vi.fn().mockImplementation((config: Record<string, unknown>) => {
+    vi.fn().mockImplementation(function (config: Record<string, unknown>) {
       const instance = makeInstance(id, config ?? {});
       shared.created.push(instance);
       return instance;

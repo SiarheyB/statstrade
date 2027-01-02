@@ -17,19 +17,28 @@ import { BarChart3, Waves, Gauge, LineChart, Dices, NotebookPen, ChartCandlestic
 import FeatureConfigGroup from "@/components/admin/FeatureConfigGroup";
 
 const TABS = [
-  { id: "volumeProfile", label: "Volume Profile", Icon: BarChart3, keys: ["volumeProfile"] },
-  { id: "divergenceScanner", label: "Divergence Scanner", Icon: Waves, keys: ["divergenceScanner"] },
-  { id: "imbalanceIndicator", label: "Bid/Ask Imbalance", Icon: Gauge, keys: ["imbalanceIndicator"] },
+  { id: "volumeProfile", label: "Профиль объёма", Icon: BarChart3, keys: ["volumeProfile"] },
+  { id: "divergenceScanner", label: "Сканер дивергенций", Icon: Waves, keys: ["divergenceScanner"] },
+  { id: "imbalanceIndicator", label: "Дисбаланс заявок", Icon: Gauge, keys: ["imbalanceIndicator"] },
   { id: "orderflowDepth", label: "Z-score и глубина", Icon: ChartCandlestick, keys: ["orderflowDepth"] },
   { id: "orderflowTape", label: "Лента сделок", Icon: Activity, keys: ["orderflowTape"] },
-  { id: "exitEfficiency", label: "Exit Efficiency", Icon: LineChart, keys: ["exitEfficiency"] },
-  { id: "monteCarlo", label: "Monte Carlo", Icon: Dices, keys: ["monteCarlo"] },
+  { id: "exitEfficiency", label: "Эффективность выхода", Icon: LineChart, keys: ["exitEfficiency"] },
+  { id: "monteCarlo", label: "Метод Монте-Карло", Icon: Dices, keys: ["monteCarlo"] },
   { id: "sections", label: "Разделы кабинета", Icon: NotebookPen, keys: ["playbooks", "mentorMode"] },
 ] as const;
 
 type Tab = (typeof TABS)[number]["id"];
 
-export default function AdminFeaturesTabs() {
+const english: Partial<Record<Tab, string>> = {
+  volumeProfile: "Volume Profile",
+  divergenceScanner: "Divergence Scanner",
+  imbalanceIndicator: "Bid/Ask Imbalance",
+  exitEfficiency: "Exit Efficiency",
+  monteCarlo: "Monte Carlo",
+  orderflowDepth: "Z-score and depth", orderflowTape: "Trade tape", sections: "Dashboard sections",
+};
+
+export default function AdminFeaturesTabs({ locale = "ru" }: { locale?: "en" | "ru" }) {
   const [tab, setTab] = useState<Tab>("volumeProfile");
   const active = TABS.find((t) => t.id === tab)!;
 
@@ -46,12 +55,12 @@ export default function AdminFeaturesTabs() {
             }`}
           >
             <Icon size={14} />
-            {label}
+            {locale === "en" ? english[id] ?? label : label}
           </button>
         ))}
       </div>
 
-      <FeatureConfigGroup keys={[...active.keys]} />
+      <FeatureConfigGroup locale={locale} key={active.id} keys={active.keys} />
     </div>
   );
 }

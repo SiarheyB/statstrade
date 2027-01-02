@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { getEnabledExchangeMetas } from "@/lib/exchangeToggle";
 import Home from "../page";
+import { getLandingData } from "@/lib/landing";
 
 vi.mock("next/navigation", () => ({
   redirect: vi.fn(() => {
@@ -17,16 +18,6 @@ vi.mock("@/lib/auth", () => ({
 
 vi.mock("@/lib/exchangeToggle", () => ({
   getEnabledExchangeMetas: vi.fn(),
-}));
-
-// @/lib/exchanges pulls in ccxt (used elsewhere for live exchange clients) —
-// only the static SUPPORTED_EXCHANGES list is needed here.
-vi.mock("@/lib/exchanges", () => ({
-  SUPPORTED_EXCHANGES: [
-    { id: "binance", name: "Binance" },
-    { id: "bybit", name: "Bybit" },
-    { id: "okx", name: "OKX" },
-  ],
 }));
 
 vi.mock("@/lib/i18n/server", () => ({
@@ -82,7 +73,7 @@ describe("Home (landing page)", () => {
     ]);
 
     const ui = await Home();
-    render(ui as React.ReactElement);
+    await act(async () => { render(ui); });
 
     expect(screen.getByText("TradeStats")).toBeInTheDocument();
     expect(screen.getByTestId("locale-menu")).toBeInTheDocument();
@@ -90,7 +81,7 @@ describe("Home (landing page)", () => {
     expect(screen.getByText("landing.start")).toBeInTheDocument();
     // Блок «как это работает»: три колонки по циклу работы трейдера вместо
     // прежней сетки из девяти одинаковых плиток.
-    expect(screen.getByText("features.title")).toBeInTheDocument();
+    expect(await screen.findByText("features.title")).toBeInTheDocument();
     expect(screen.getByText("features.before.title")).toBeInTheDocument();
     expect(screen.getByText("features.after.title")).toBeInTheDocument();
     expect(screen.getByText("features.always.title")).toBeInTheDocument();
@@ -98,14 +89,24 @@ describe("Home (landing page)", () => {
     expect(screen.getByText("Binance")).toBeInTheDocument();
   });
 
+  it("shows sign-in and demo before market data is ready", async () => {
+    vi.mocked(getSession).mockResolvedValue(null);
+    vi.mocked(getEnabledExchangeMetas).mockResolvedValue([]);
+    vi.mocked(getLandingData).mockReturnValueOnce(new Promise(() => {}));
+    const ui = await Home();
+    await act(async () => { render(ui); });
+    expect(screen.getByText("landing.signIn")).toBeInTheDocument();
+    expect(screen.getByText("landing.nav.demo")).toBeInTheDocument();
+    expect(screen.queryByText("features.title")).toBeNull();
+  });
+
   it("falls back to the static exchange list when getEnabledExchangeMetas rejects", async () => {
     (getSession as any).mockResolvedValue(null);
     (getEnabledExchangeMetas as any).mockRejectedValue(new Error("db down"));
 
     const ui = await Home();
-    render(ui as React.ReactElement);
+    await act(async () => { render(ui); });
 
-    // Should still render fine using the static SUPPORTED_EXCHANGES fallback.
-    expect(screen.getByText("TradeStats")).toBeInTheDocument();
+    expect(await screen.findByText("Binance")).toBeInTheDocument();
   });
 });

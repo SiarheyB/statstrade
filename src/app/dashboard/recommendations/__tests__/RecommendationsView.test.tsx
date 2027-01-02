@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import RecommendationsPage from "../RecommendationsView";
 import { setFormatLocale, setFormatTimezone } from "@/lib/format";
 
-vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => ({}) }));
+const language = vi.hoisted(() => ({ locale: "ru" }));
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => language }));
+afterEach(() => {
+  language.locale = "ru";
+  setFormatLocale("ru");
+});
 
 const DAY = 86_400_000;
 const D = (n: number) => Date.UTC(2026, 7, n);
@@ -87,6 +92,29 @@ describe("RecommendationsPage", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("localizes populated breakout cards, chart hints and alert controls", async () => {
+    language.locale = "en";
+    setFormatLocale("en");
+    const { container } = render(<RecommendationsPage />);
+    await userEvent.click(await screen.findByText("BTCUSDT"));
+    await userEvent.click(screen.getByText("ETHUSDT"));
+    expect(screen.getByText(/daily close near the level/)).toBeInTheDocument();
+    expect(screen.getByText(/approach with large bars/)).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Daily chart around the level")).toHaveLength(2);
+    const alerts = screen.getAllByLabelText("Notify me when price approaches the level");
+    await userEvent.click(alerts[0]);
+    expect(screen.getByText("Distance to level")).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(/[а-яё]/i);
+  });
+
+  it("distinguishes a failed scan request from an empty watchlist", async () => {
+    language.locale = "en";
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    render(<RecommendationsPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load recommendations");
+    expect(screen.queryByText(/No levels near/)).not.toBeInTheDocument();
   });
 
   it("shows the trade side next to each setup type", async () => {
@@ -426,6 +454,18 @@ describe("ЛП2Б card", () => {
     await screen.findByText(/ЛП2Б · шорт/);
     await userEvent.click(screen.getByText("PRLUSDT"));
     expect(await screen.findByText(/Возврат уже начался/)).toBeInTheDocument();
+  });
+
+  it("uses the English two-bar explanation without a single-bar approach hint", async () => {
+    language.locale = "en";
+    setFormatLocale("en");
+    vi.stubGlobal("fetch", mock2b());
+    const { container } = render(<RecommendationsPage />);
+    await userEvent.click(await screen.findByText("PRLUSDT"));
+    expect(screen.getByText(/Two-bar false breakout · short/)).toBeInTheDocument();
+    expect(screen.getByText(/price closed just beyond the level/)).toBeInTheDocument();
+    expect(screen.queryByText(/yesterday’s gap/)).not.toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(/[а-яё]/i);
   });
 
   it("offers a ЛП2Б filter", async () => {

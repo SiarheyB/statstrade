@@ -1,3 +1,4 @@
+import { adminLabel } from "@/components/admin/adminLabels";
 import Link from "next/link";
 import { Activity, Bot, Users, Eye, LogIn, Timer, MousePointerClick, Download } from "lucide-react";
 import { getServerT, getTimezone } from "@/lib/i18n/server";
@@ -15,8 +16,25 @@ const AUDIENCES: Audience[] = ["human", "bot", "all"];
 
 type Search = { [k: string]: string | string[] | undefined };
 
+// The traffic report stores these classifier labels in Russian. Keep stored
+// values stable and translate them only in the report.
+const englishBotNames: Record<string, string> = {
+  "AI-скрапер": "AI scraper", "SEO-краулер": "SEO crawler",
+  "Соцсеть": "Social network", "Мессенджер": "Messenger",
+  "Мониторинг аптайма": "Uptime monitor", "Headless-браузер": "Headless browser",
+  "Python-скрипт": "Python script", "HTTP-библиотека": "HTTP library",
+  "Сканер сети": "Network scanner", "Неизвестный робот": "Unknown bot",
+  "Сканер уязвимостей": "Vulnerability scanner", "Без User-Agent": "Missing User-Agent",
+  "Неизвестный клиент": "Unknown client", "Робот под браузер": "Bot posing as a browser",
+};
+
 export default async function AdminTrafficPage({ searchParams }: { searchParams: Promise<Search> }) {
   const { t, locale } = await getServerT();
+  const botName = (value: string) => {
+    if (locale !== "en") return value;
+    const name = value.replace(/ \(превью\)$/, "");
+    return (englishBotNames[name] ?? name) + (value !== name ? " (preview)" : "");
+  };
   const sp = await searchParams;
   const nf = locale === "ru" ? "ru-RU" : "en-US";
   const num = (n: number) => n.toLocaleString(nf);
@@ -202,7 +220,7 @@ export default async function AdminTrafficPage({ searchParams }: { searchParams:
       )}
 
       <div className="mt-6 grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-        <Card title={t("admin.traffic.devices")}><Bars rows={r.devices} fmt={num} pct={pct} empty={t("admin.traffic.empty")} /></Card>
+        <Card title={t("admin.traffic.devices")}><Bars rows={r.devices.map((d) => ({ ...d, key: adminLabel(locale, d.key) }))} fmt={num} pct={pct} empty={t("admin.traffic.empty")} /></Card>
         <Card title={t("admin.traffic.browsers")}><Bars rows={r.browsers} fmt={num} pct={pct} empty={t("admin.traffic.empty")} /></Card>
         <Card title={t("admin.traffic.os")}><Bars rows={r.systems} fmt={num} pct={pct} empty={t("admin.traffic.empty")} /></Card>
         <Card title={t("admin.traffic.langs")}><Bars rows={r.langs} fmt={num} pct={pct} empty={t("admin.traffic.empty")} /></Card>
@@ -225,7 +243,7 @@ export default async function AdminTrafficPage({ searchParams }: { searchParams:
           <Table
             head={[t("admin.traffic.th.bot"), t("admin.traffic.th.category"), t("admin.traffic.th.views"), t("admin.traffic.th.sessions"), t("admin.traffic.th.lastSeen"), t("admin.traffic.th.lastPath")]}
             rows={r.bots.map((b) => [
-              b.name,
+              botName(b.name),
               b.category ? t(`admin.traffic.botCat.${b.category}`) : "—",
               num(b.views), num(b.sessions), time(b.lastSeen), b.topPath ?? "—",
             ])}
@@ -241,13 +259,13 @@ export default async function AdminTrafficPage({ searchParams }: { searchParams:
             rows={r.visits.map((v) => [
               time(v.startedAt),
               v.isBot
-                ? `🤖 ${v.botName ?? t("admin.traffic.bot")}`
+                ? `🤖 ${v.botName ? botName(v.botName) : t("admin.traffic.bot")}`
                 : `${v.jsConfirmed ? "🧑" : "❓"} ${v.registered ? t("admin.traffic.registeredMark") : v.authed ? t("admin.traffic.authedMark") : t("admin.traffic.guestMark")}`,
               `${t(`admin.traffic.source.${v.source}`)}${v.refHost ? ` · ${v.refHost}` : ""}`,
               v.entryPath,
               v.exitPath,
               num(v.views),
-              [v.country ? countryLabel(v.country, locale).split(" ")[0] : null, v.device, v.browser, v.os]
+              [v.country ? countryLabel(v.country, locale).split(" ")[0] : null, adminLabel(locale, v.device), v.browser, v.os]
                 .filter(Boolean)
                 .join(" · "),
             ])}

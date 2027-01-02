@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2, AlertTriangle } from "lucide-react";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import PasswordInput from "@/components/PasswordInput";
 
 export default function DeleteAccount() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const router = useRouter();
   const [hasPassword, setHasPassword] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
@@ -40,7 +41,7 @@ export default function DeleteAccount() {
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(d.error ?? t("settings.deleteAccount.error"));
+        setError(apiMessage(d.error ?? t("settings.deleteAccount.error"), locale));
         return;
       }
       router.push("/login");

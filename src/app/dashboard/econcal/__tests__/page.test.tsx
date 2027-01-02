@@ -151,9 +151,10 @@ describe("EconCalPage", () => {
     expect(await screen.findByText("econcal.empty")).toBeInTheDocument();
   });
 
-  it("survives a failed request without crashing", async () => {
+  it("distinguishes a failed request from an empty calendar", async () => {
     global.fetch = vi.fn().mockResolvedValue({ ok: false, json: () => Promise.resolve({}) });
     render(<EconCalPage />);
-    expect(await screen.findByText("econcal.empty")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("common.error");
+    expect(screen.queryByText("econcal.empty")).not.toBeInTheDocument();
   });
 });

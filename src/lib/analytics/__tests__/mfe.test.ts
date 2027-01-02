@@ -30,16 +30,12 @@ function trade(over: Record<string, unknown> = {}) {
 }
 
 // Свечи, охватывающие цены сделки: high 120, low 95.
-// ВАЖНО: все должны попасть в окно, которое строит воркер вокруг сделки
-// (entry−pad … exit+pad, pad = max(30% длительности, 30 мин)) — иначе после
-// фильтрации их останется ≤2 и candlesLookReal справедливо откажется считать.
 const MIN = 60_000;
 function candles(): number[][] {
   return [
     [T0 - 10 * MIN, 100, 105, 98, 102],
-    [T0 + 10 * MIN, 102, 120, 95, 110],
-    [T0 + 30 * MIN, 110, 112, 105, 110],
-    [T0 + 50 * MIN, 110, 111, 106, 108],
+    ...Array.from({ length: 60 }, (_, i) =>
+      i === 10 ? [T0 + i * MIN, 102, 120, 95, 110] : [T0 + i * MIN, 105, 112, 99, 110]),
   ];
 }
 
@@ -125,5 +121,44 @@ describe("fillMissingMfe", () => {
     mocks.findMany.mockResolvedValue([]);
     await fillMissingMfe({ limit: 9999, concurrency: 99 });
     expect(mocks.findMany.mock.calls[0][0].take).toBe(200);
+  });
+
+  it("models generated positions deterministically without any exchange requests", async () => {
+    mocks.findMany.mockResolvedValue([trade({ isDemo: true })]);
+    for (let i = 0; i < 2; i++) expect((await fillMissingMfe()).filled).toBe(1);
+    const [a, b] = mocks.update.mock.calls.map(([arg]) => arg.data);
+    expect(a).toEqual({ ...b, mfeAt: a.mfeAt });
+    expect(a.mfePct).toBeGreaterThanOrEqual(10);
+    expect(mocks.getPublicExchange).not.toHaveBeenCalled();
+  });
+
+  it("ignores extremes before entry and at or after exit", async () => {
+    mocks.findMany.mockResolvedValue([trade()]);
+    mocks.fetchOHLCV.mockResolvedValue([
+      [T0 - MIN, 100, 400, 1, 100], ...candles(), [T0 + HOUR, 110, 500, 2, 110],
+    ]);
+    await fillMissingMfe();
+    expect(mocks.update.mock.calls[0][0].data).toMatchObject({ bestPrice: 120, maePct: 5, mfePct: 20 });
+  });
+
+  it("reports missing full bars instead of using a partial bar for a short hold", async () => {
+    mocks.findMany.mockResolvedValue([trade({ exitTime: new Date(T0 + 20000) })]);
+    mocks.fetchOHLCV.mockResolvedValue([[T0, 100, 120, 95, 110]]);
+    expect(await fillMissingMfe()).toMatchObject({ filled: 0, reasons: { noFullBar: 1 } });
+  });
+
+  it("does not consume another attempt when persistence fails", async () => {
+    mocks.findMany.mockResolvedValue([trade()]);
+    mocks.update.mockRejectedValueOnce(new Error("db offline"));
+    await expect(fillMissingMfe()).rejects.toThrow("db offline");
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects incomplete exchange history even when the remaining prices look plausible", async () => {
+    mocks.findMany.mockResolvedValue([trade()]);
+    for (const index of [1, 21, 60]) {
+      mocks.fetchOHLCV.mockResolvedValue(candles().filter((_, i) => i !== index));
+      expect(await fillMissingMfe()).toMatchObject({ filled: 0, reasons: { incomplete: 1 } });
+    }
   });
 });

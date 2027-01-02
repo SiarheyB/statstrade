@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import clsx from "clsx";
 import { TrendingUp, RefreshCw, HelpCircle } from "lucide-react";
 import { ChartRuler, type RulerHandle } from "@/components/ChartRuler";
@@ -86,38 +86,203 @@ function parseTime(iso: string): number {
   return new Date(iso).getTime();
 }
 
+/**
+ * Шаг ценового бина: /api/forex/volume-profile его не отдаёт, а наложению на
+ * график он нужен — из него считается высота столбика.
+ *
+ * Берём минимальное расстояние между соседними уровнями: бины лежат на
+ * равномерной сетке, и пропуски дают кратные значения, поэтому минимум и есть
+ * шаг. Раньше здесь стояла константа 0.0001 (пункт EUR/USD) — для золота с
+ * шагом около доллара столбики выходили в тысячи раз тоньше нужного.
+ */
+function inferBinSize(levels: { price: number }[]): number {
+  if (levels.length < 2) return levels.length === 1 ? Math.max(levels[0].price * 1e-4, 1e-8) : 1e-4;
+  const prices = levels.map((l) => l.price).sort((a, b) => a - b);
+  let min = Infinity;
+  for (let i = 1; i < prices.length; i++) {
+    const d = prices[i] - prices[i - 1];
+    if (d > 0 && d < min) min = d;
+  }
+  return Number.isFinite(min) ? min : Math.max(prices[0] * 1e-4, 1e-8);
+}
+
+type ProfileResponse = {
+  levels?: { price: number; volume: number }[];
+  poc?: { price: number; volume: number };
+  valueArea?: { high: number; low: number };
+};
+
+function profileFromResponse(d: ProfileResponse): VP {
+  const rawLevels = d.levels ?? [];
+  return {
+    poc: d.poc?.price ?? 0,
+    vah: d.valueArea?.high ?? 0,
+    val: d.valueArea?.low ?? 0,
+    levels: rawLevels.map((l) => ({
+      price: l.price,
+      volume: l.volume,
+      isPoc: d.poc?.price === l.price,
+      isVa: l.price >= (d.valueArea?.low ?? 0) && l.price <= (d.valueArea?.high ?? 0),
+      pct: d.poc?.volume ? (l.volume / d.poc.volume) * 100 : 0,
+    })),
+    totalVolume: rawLevels.reduce((s, l) => s + l.volume, 0),
+    pocVolume: d.poc?.volume ?? 0,
+    valueAreaVolume: rawLevels
+      .filter((l) => l.price >= (d.valueArea?.low ?? 0) && l.price <= (d.valueArea?.high ?? 0))
+      .reduce((s, l) => s + l.volume, 0),
+    // Доля, а не проценты: панель домножает на 100 (было 70 → «7000%»).
+    valueAreaPct: 0.7,
+    binSize: inferBinSize(rawLevels),
+  };
+}
+
+type ImbalanceResponse = {
+  series?: { t: number; ratio: number; bidVol: number; askVol: number }[];
+  current?: { ratio: number };
+};
+
+function imbalanceFromResponse(d: ImbalanceResponse, en: boolean): Imbalance {
+  const series = d.series ?? [];
+  return {
+    times: series.map((s) => s.t),
+    ratio: series.map((s) => s.ratio),
+    fullBid: series.map((s) => s.bidVol),
+    fullAsk: series.map((s) => s.askVol),
+    nearBid: series.map((s) => s.bidVol),
+    nearAsk: series.map((s) => s.askVol),
+    alerts: d.current && series.length > 0 && Math.abs(d.current.ratio) > 0.3
+      ? [{
+          t: series[series.length - 1].t,
+          type: d.current.ratio > 0 ? "high_imbalance" as const : "low_imbalance" as const,
+          value: d.current.ratio,
+          message: d.current.ratio > 0
+            ? (en ? "Ask dominance" : "Преобладают продажи")
+            : (en ? "Bid dominance" : "Преобладают покупки"),
+        }]
+      : [],
+  };
+}
+
+// Первичная загрузка и фоновый опрос используют один запрос. Состояние
+// загрузки определяется по ключу ответа, без синхронного setState в эффекте.
+function useForexFeed<T>(url: string | null, interval: number) {
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{
+    url: string;
+    revision: number;
+    value: T | null;
+    error: "network" | "response" | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!url) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pending = false;
+    const fail = (error: "network" | "response") => {
+      if (signal.aborted) return;
+      // При временном сбое сохраняем только данные текущего инструмента.
+      setResult((last) => ({ url, revision, value: last?.url === url ? last.value : null, error }));
+    };
+    const update = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const response = await fetch(url, { signal });
+        const value = response.ok ? await response.json() as T : null;
+        if (!value) fail("response");
+        else if (!signal.aborted) setResult({ url, revision, value, error: null });
+      } catch {
+        fail("network");
+      } finally {
+        pending = false;
+      }
+    };
+    void update();
+    const timer = setInterval(() => {
+      if (!document.hidden) void update();
+    }, interval);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [url, revision, interval]);
+
+  const current = result?.url === url && result.revision === revision;
+  return {
+    loading: !!url && !current,
+    value: current ? result.value : null,
+    previous: result?.value ?? null,
+    error: current ? result.error : null,
+    refresh: () => setRevision((n) => n + 1),
+  };
+}
+
+const NO_SIGNALS: DivergenceSignal[] = [];
+
 // ─── Page ─────────────────────────────────────────────────────────────────
 
+// Сервер и первый кадр гидратации не имеют доступа к настройкам браузера.
+// На клиенте читаем их один раз до первого запроса по выбранной паре.
+const subscribeToMount = () => () => {};
+
 export default function ForexView() {
+  const { t } = useI18n();
+  const client = useSyncExternalStore(subscribeToMount, () => true, () => false);
+  return client ? <ForexChart /> : <div className="p-6 text-muted">{t("common.loading")}</div>;
+}
+
+function initialChartPreferences() {
+  const saved = readChartPrefs(PREFS_KEY);
+  // Раньше сессии и профиль объёма лежали в отдельных ключах — переносим их
+  // в общую запись, чтобы у тех, кто уже что-то включил, ничего не слетело.
+  if (saved.sessions === undefined && saved.showVpOverlay === undefined) {
+    try {
+      const legacySessions = localStorage.getItem("forex.sessions");
+      if (legacySessions !== null) saved.sessions = legacySessions.split(",");
+      const legacyVp = localStorage.getItem("forex.showVpOverlay");
+      if (legacyVp !== null) saved.showVpOverlay = legacyVp === "1";
+    } catch {
+      // хранилище закрыто — просто дефолты
+    }
+  }
+  const known = new Set<SessionId>(TRADING_SESSIONS.map((s) => s.id));
+  return {
+    symbol: typeof saved.symbol === "string" ? saved.symbol : "EUR/USD",
+    range: prefString(saved.range, RANGES) ?? "1h",
+    sessions: Array.isArray(saved.sessions)
+      ? saved.sessions.filter((v): v is SessionId => known.has(v as SessionId))
+      : [],
+    showVpOverlay: saved.showVpOverlay === true,
+    showDivergence: saved.showDivergence !== false,
+  };
+}
+
+function ForexChart() {
+  const [preferences] = useState(initialChartPreferences);
   const { t, timezone, locale } = useI18n();
   const { theme } = useTheme();
   setChartTheme(theme);
-  const [symbol, setSymbol] = useState("EUR/USD");
-  const [range, setRange] = useState("1h");
-  const [data, setData] = useState<FxResp | null>(null);
+  const [symbol, setSymbol] = useState(preferences.symbol);
+  const [range, setRange] = useState(preferences.range);
+  const [pairs, setPairs] = useState<string[]>([]);
+  const params = new URLSearchParams({ symbol, range, tz: timezone });
+  const candlesFeed = useForexFeed<FxResp>(`/api/forex?${params}`, 3000);
   // Пока загружается новый интервал, на экране остаются предыдущие свечи.
+  const data = candlesFeed.loading ? candlesFeed.previous : candlesFeed.value;
+  const loading = candlesFeed.loading;
   const chartRange = data?.range ?? range;
   const candleStep = FOREX_TF_MS[chartRange];
-  const [loading, setLoading] = useState(true);
-  const [pairs, setPairs] = useState<string[]>([]);
 
-  // Sub-component data
-  const [vpData, setVpData] = useState<VP | null>(null);
-  const [vpLoading, setVpLoading] = useState(false);
-  const [vpError, setVpError] = useState<string | null>(null);
-  const [imbData, setImbData] = useState<Imbalance | null>(null);
-  const [imbLoading, setImbLoading] = useState(false);
-  const [imbError, setImbError] = useState<string | null>(null);
-  const [divSignals, setDivSignals] = useState<DivergenceSignal[]>([]);
   // Профиль объёма поверх свечей (VPVR). Выключен по умолчанию: наложение
   // затемняет правый край, где стоят самые свежие свечи, — это осознанный
   // выбор пользователя, а не то, что должно включаться само.
-  const [showVpOverlay, setShowVpOverlay] = useState(false);
+  const [showVpOverlay, setShowVpOverlay] = useState(preferences.showVpOverlay);
 
   // Подсветка торговых сессий (Токио/Лондон/Нью-Йорк). Каждая включается
   // отдельно: у одних вся торговля в лондонскую сессию, другим важен только
   // Нью-Йорк, и навязывать всем три коробки незачем.
-  const [sessionIds, setSessionIds] = useState<SessionId[]>([]);
+  const [sessionIds, setSessionIds] = useState<SessionId[]>(preferences.sessions);
 
   const toggleSession = useCallback((id: SessionId) => {
     setSessionIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -129,50 +294,24 @@ export default function ForexView() {
   // Включён по умолчанию — раньше он показывался всегда, и у тех, кто уже
   // пользуется страницей, после обновления ничего не должно пропасть.
   // Выключенный сканер не только прячется, но и не опрашивает API.
-  const [showDivergence, setShowDivergence] = useState(true);
+  const [showDivergence, setShowDivergence] = useState(preferences.showDivergence);
   const toggleDivergence = useCallback(() => setShowDivergence((v) => !v), []);
 
-  const [divLoading, setDivLoading] = useState(false);
-  const [divError, setDivError] = useState<string | null>(null);
-
-  // Панель графика переживает перезагрузку: инструмент, таймфрейм, сессии и
-  // профиль объёма лежат в localStorage (см. lib/chartPrefs.ts). До того как
-  // они прочитаны, данные не грузим — иначе первый запрос уходит за дефолтным
-  // EUR/USD 1h, и человек видит чужой график, который через миг сменится.
-  const [hydrated, setHydrated] = useState(false);
-
-  useEffect(() => {
-    const saved = readChartPrefs(PREFS_KEY);
-    // Раньше сессии и профиль объёма лежали в отдельных ключах — переносим их
-    // в общую запись, чтобы у тех, кто уже что-то включил, ничего не слетело.
-    if (saved.sessions === undefined && saved.showVpOverlay === undefined) {
-      try {
-        const legacySessions = localStorage.getItem("forex.sessions");
-        if (legacySessions !== null) saved.sessions = legacySessions.split(",");
-        const legacyVp = localStorage.getItem("forex.showVpOverlay");
-        if (legacyVp !== null) saved.showVpOverlay = legacyVp === "1";
-      } catch {
-        // хранилище закрыто — просто дефолты
-      }
-    }
-    const known = new Set<SessionId>(TRADING_SESSIONS.map((s) => s.id));
-    /* eslint-disable react-hooks/set-state-in-effect -- localStorage читается только на клиенте */
-    if (typeof saved.symbol === "string") setSymbol(saved.symbol);
-    const savedRange = prefString(saved.range, RANGES);
-    if (savedRange) setRange(savedRange);
-    if (Array.isArray(saved.sessions)) {
-      setSessionIds(saved.sessions.filter((v): v is SessionId => known.has(v as SessionId)));
-    }
-    if (typeof saved.showVpOverlay === "boolean") setShowVpOverlay(saved.showVpOverlay);
-    if (typeof saved.showDivergence === "boolean") setShowDivergence(saved.showDivergence);
-    setHydrated(true);
-    /* eslint-enable react-hooks/set-state-in-effect */
-  }, []);
+  const query = `symbol=${encodeURIComponent(symbol)}&period=${range}`;
+  const profile = useForexFeed<ProfileResponse>(`/api/forex/volume-profile?${query}`, 15000);
+  const imbalance = useForexFeed<ImbalanceResponse>(`/api/forex/imbalance?${query}`, 15000);
+  const divergence = useForexFeed<{ signals: DivergenceSignal[] }>(
+    showDivergence ? `/api/forex/divergence?${query}` : null, 15000,
+  );
+  const vpData = useMemo(() => profile.value && profileFromResponse(profile.value), [profile.value]);
+  const imbData = useMemo(() => imbalance.value && imbalanceFromResponse(imbalance.value, locale === "en"), [imbalance.value, locale]);
+  const divSignals = divergence.value?.signals ?? NO_SIGNALS;
+  const feedError = (error: "network" | "response" | null, key: string) =>
+    error ? t(error === "network" ? "auth.networkError" : key) : null;
 
   useEffect(() => {
-    if (!hydrated) return;
     writeChartPrefs(PREFS_KEY, { symbol, range, sessions: sessionIds, showVpOverlay, showDivergence });
-  }, [hydrated, symbol, range, sessionIds, showVpOverlay, showDivergence]);
+  }, [symbol, range, sessionIds, showVpOverlay, showDivergence]);
 
   // Drawing tools / pan / zoom — same feature set as /dashboard/orderflow
   const [drawings, setDrawings] = useState<DrawingRow[]>([]);
@@ -286,7 +425,7 @@ export default function ForexView() {
     fetch("/api/forex/meta")
       .then(r => r.ok ? r.json() : null)
       .then(d => {
-        if (d?.pairs) {
+        if (d?.pairs?.length) {
           const syms = d.pairs.map((p: { symbol: string }) => p.symbol);
           setPairs(syms);
           setSymbol(prev => syms.includes(prev) ? prev : syms[0]);
@@ -295,25 +434,20 @@ export default function ForexView() {
       .catch(() => {});
   }, []);
 
-  // ─── Load main data ──────────────────────────────────────────────────
-
-  // ─── Load / save drawings ─────────────────────────────────────────────
-
-  const loadDrawings = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/forex/drawings?symbol=${encodeURIComponent(symbol)}`);
-      if (!res.ok) return;
-      const d = await res.json();
-      setDrawings(d.drawings ?? []);
-    } catch (err) {
-      console.error("[forex drawings] load error:", err);
-    }
-  }, [symbol]);
-
+  // При смене пары запоздалый ответ не должен заменять рисунки новой пары.
   useEffect(() => {
-    if (!hydrated) return;
-    loadDrawings();
-  }, [loadDrawings, hydrated]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch(`/api/forex/drawings?symbol=${encodeURIComponent(symbol)}`, { signal })
+      .then((res) => res.ok ? res.json() : null)
+      .then((result) => {
+        if (!signal.aborted) setDrawings(result?.drawings ?? []);
+      })
+      .catch((err) => {
+        if (!signal.aborted) console.error("[forex drawings] load error:", err);
+      });
+    return () => controller.abort();
+  }, [symbol]);
 
   const saveDrawing = useCallback(async (toolType: DrawingToolType, pts: DrawingPoint[]) => {
     try {
@@ -421,220 +555,6 @@ export default function ForexView() {
     onDrawingMoved: handleDrawingMoved,
     onDeleteSelected: handleDeleteSelectedDrawing,
   });
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const p = new URLSearchParams({ symbol, range, tz: timezone });
-      const res = await fetch(`/api/forex?${p}`);
-      if (res.ok) {
-        const d = await res.json();
-        setData(d);
-      }
-    } catch (err) {
-      console.error("Forex load error:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [symbol, range, timezone]);
-
-  useEffect(() => {
-    // Ждём чтения сохранённых настроек: иначе первый запрос уходит за
-    // дефолтным EUR/USD 1h, а не за тем, что человек выбрал в прошлый раз.
-    if (!hydrated) return;
-    load();
-  }, [load, hydrated]);
-
-  // Тихое обновление данных раз в 3с — в отличие от load(), НЕ сбрасывает
-  // текущий зум/пан пользователя (viewRef), как и на /dashboard/orderflow.
-  useEffect(() => {
-    let cancelled = false;
-    const iv = setInterval(async () => {
-      // Не долбим бэкенд, пока вкладка свёрнута/не активна — незачем.
-      if (document.hidden) return;
-      try {
-        const p = new URLSearchParams({ symbol, range, tz: timezone });
-        const res = await fetch(`/api/forex?${p}`);
-        if (!res.ok || cancelled) return;
-        const d = await res.json();
-        setData(d);
-      } catch {
-        // тихо
-      }
-    }, 3000);
-    return () => {
-      cancelled = true;
-      clearInterval(iv);
-    };
-  }, [symbol, range, timezone]);
-
-
-  // ─── Load volume profile ─────────────────────────────────────────────
-
-/**
- * Шаг ценового бина: /api/forex/volume-profile его не отдаёт, а наложению на
- * график он нужен — из него считается высота столбика.
- *
- * Берём минимальное расстояние между соседними уровнями: бины лежат на
- * равномерной сетке, и пропуски дают кратные значения, поэтому минимум и есть
- * шаг. Раньше здесь стояла константа 0.0001 (пункт EUR/USD) — для золота с
- * шагом около доллара столбики выходили в тысячи раз тоньше нужного.
- */
-function inferBinSize(levels: { price: number }[]): number {
-  if (levels.length < 2) return levels.length === 1 ? Math.max(levels[0].price * 1e-4, 1e-8) : 1e-4;
-  const prices = levels.map((l) => l.price).sort((a, b) => a - b);
-  let min = Infinity;
-  for (let i = 1; i < prices.length; i++) {
-    const d = prices[i] - prices[i - 1];
-    if (d > 0 && d < min) min = d;
-  }
-  return Number.isFinite(min) ? min : Math.max(prices[0] * 1e-4, 1e-8);
-}
-
-
-  // background=true — фоновый live-опрос (см. интервал ниже): не дёргаем
-  // индикатор loading/skeleton, иначе карточка "мигает"/"прыгает" каждые
-  // 15с даже когда данные почти не изменились.
-  const loadVolumeProfile = useCallback(async (alive: () => boolean, background = false) => {
-    if (!background) setVpLoading(true);
-    setVpError(null);
-    try {
-      const r = await fetch(`/api/forex/volume-profile?symbol=${symbol}&period=${range}`);
-      const d = r.ok ? await r.json() : null;
-      if (!alive()) return;
-      if (!d) { setVpError(t("fx.vpFailed")); return; }
-      const rawLevels = (d.levels ?? []) as { price: number; volume: number }[];
-      setVpData({
-        poc: d.poc?.price ?? 0,
-        vah: d.valueArea?.high ?? 0,
-        val: d.valueArea?.low ?? 0,
-        levels: rawLevels.map((l) => ({
-          price: l.price,
-          volume: l.volume,
-          isPoc: d.poc?.price === l.price,
-          isVa: l.price >= (d.valueArea?.low ?? 0) && l.price <= (d.valueArea?.high ?? 0),
-          pct: d.poc?.volume ? (l.volume / d.poc.volume) * 100 : 0,
-        })),
-        totalVolume: rawLevels.reduce((s, l) => s + l.volume, 0),
-        pocVolume: d.poc?.volume ?? 0,
-        valueAreaVolume: rawLevels
-          .filter((l) => l.price >= (d.valueArea?.low ?? 0) && l.price <= (d.valueArea?.high ?? 0))
-          .reduce((s, l) => s + l.volume, 0),
-        // Доля, а не проценты: панель домножает на 100 (было 70 → «7000%»).
-        valueAreaPct: 0.7,
-        binSize: inferBinSize(rawLevels),
-      });
-      setVpError(null);
-    } catch {
-      if (alive()) setVpError(t("auth.networkError"));
-    } finally {
-      if (alive()) setVpLoading(false);
-    }
-  }, [symbol, range, t]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    let alive = true;
-    loadVolumeProfile(() => alive);
-    return () => { alive = false; };
-  }, [loadVolumeProfile, hydrated]);
-
-  // ─── Load imbalance ──────────────────────────────────────────────────
-
-  const loadImbalance = useCallback(async (alive: () => boolean, background = false) => {
-    if (!background) setImbLoading(true);
-    setImbError(null);
-    try {
-      const r = await fetch(`/api/forex/imbalance?symbol=${symbol}&period=${range}`);
-      const d = r.ok ? await r.json() : null;
-      if (!alive()) return;
-      if (!d) { setImbError(t("fx.imbFailed")); return; }
-      const series = d.series ?? [];
-      setImbData({
-        times: series.map((s: { t: number }) => s.t),
-        ratio: series.map((s: { ratio: number }) => s.ratio),
-        fullBid: series.map((s: { bidVol: number }) => s.bidVol),
-        fullAsk: series.map((s: { askVol: number }) => s.askVol),
-        nearBid: series.map((s: { bidVol: number }) => s.bidVol),
-        nearAsk: series.map((s: { askVol: number }) => s.askVol),
-        alerts: d.current && Math.abs(d.current.ratio) > 0.3
-          ? [{
-              t: series[series.length - 1]?.t ?? Date.now(),
-              type: d.current.ratio > 0 ? "high_imbalance" as const : "low_imbalance" as const,
-              value: d.current.ratio,
-              message: d.current.ratio > 0 ? "Ask dominance" : "Bid dominance",
-            }]
-          : [],
-      });
-      setImbError(null);
-    } catch {
-      if (alive()) setImbError(t("auth.networkError"));
-    } finally {
-      if (alive()) setImbLoading(false);
-    }
-  }, [symbol, range, t]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    let alive = true;
-    loadImbalance(() => alive);
-    return () => { alive = false; };
-  }, [loadImbalance, hydrated]);
-
-  // ─── Load divergence ─────────────────────────────────────────────────
-
-  const loadDivergence = useCallback(async (alive: () => boolean, background = false) => {
-    if (!background) setDivLoading(true);
-    setDivError(null);
-    try {
-      const r = await fetch(`/api/forex/divergence?symbol=${symbol}&period=${range}`);
-      const d = r.ok ? await r.json() : null;
-      if (!alive()) return;
-      if (!d) { setDivError(t("fx.divFailed")); return; }
-      // API уже отдаёт форму, совпадающую с DivergenceSignal — тем же типом
-      // пользуется общий компонент DivergenceHistory на orderflow и forex.
-      setDivSignals(d.signals ?? []);
-      setDivError(null);
-    } catch {
-      if (alive()) setDivError(t("auth.networkError"));
-    } finally {
-      if (alive()) setDivLoading(false);
-    }
-  }, [symbol, range, t]);
-
-  useEffect(() => {
-    if (!hydrated) return;
-    if (!showDivergence) {
-      // Старые маркеры не должны всплыть при следующем включении на другом
-      // инструменте — при включении список загрузится заново.
-      setDivSignals([]); // eslint-disable-line react-hooks/set-state-in-effect
-      return;
-    }
-    let alive = true;
-    loadDivergence(() => alive);
-    return () => { alive = false; };
-  }, [loadDivergence, hydrated, showDivergence]);
-
-  // Тихое обновление Volume Profile / Imbalance / Divergence раз в 15с —
-  // раньше грузились один раз при смене symbol/range и не обновлялись,
-  // хотя сами свечи на этой странице живые всегда (см. интервал выше).
-  // Реже, чем свечи (3с): это более тяжёлые агрегации, нет тумблера LIVE на
-  // форекс-странице — в отличие от /dashboard/orderflow, тут опрос идёт
-  // всегда, без возможности выключить.
-  useEffect(() => {
-    let alive = true;
-    const iv = setInterval(() => {
-      if (document.hidden) return;
-      loadVolumeProfile(() => alive, true);
-      loadImbalance(() => alive, true);
-      if (showDivergence) loadDivergence(() => alive, true);
-    }, 15000);
-    return () => {
-      alive = false;
-      clearInterval(iv);
-    };
-  }, [loadVolumeProfile, loadImbalance, loadDivergence, showDivergence]);
-
 
   // ─── Draw candle chart — same primitives as /dashboard/orderflow ─────
 
@@ -990,7 +910,8 @@ function inferBinSize(levels: { price: number }[]): number {
             {t("fx.divergence")}
           </button>
           <button
-            onClick={load}
+            onClick={candlesFeed.refresh}
+            aria-label={locale === "en" ? "Refresh candles" : "Обновить свечи"}
             disabled={loading}
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg input-base text-xs hover:border-border-strong disabled:opacity-50"
           >
@@ -999,6 +920,11 @@ function inferBinSize(levels: { price: number }[]): number {
         </div>
       </div>
 
+      {candlesFeed.error && (
+        <div role="alert" className="mb-3 text-sm text-loss">
+          {locale === "en" ? "Could not load candles. Try refreshing." : "Не удалось загрузить свечи. Попробуйте обновить данные."}
+        </div>
+      )}
       {/* Candle chart */}
       <div className="card p-2 relative mb-4" style={{ background: CHART_COLORS.bg }}>
         <div
@@ -1028,7 +954,7 @@ function inferBinSize(levels: { price: number }[]): number {
                 />
               );
             })()}
-            <DrawingToolbar
+            <DrawingToolbar locale={locale}
               overlay
               activeTool={activeTool}
               onSelectTool={setActiveTool}
@@ -1107,9 +1033,9 @@ function inferBinSize(levels: { price: number }[]): number {
           (двойной контур) и не ставим в общую grid-строку (VolumeProfile и
           ImbalanceHeatmap разной высоты — внутри ImbalanceHeatmap фиксированная
           высота графика, растянутая ячейка grid оставляла бы под ним пустоту). */}
-      <VolumeProfile symbol={symbol} data={vpData} loading={vpLoading} error={vpError} />
-      <ImbalanceHeatmap data={imbData} loading={imbLoading} error={imbError} />
-      {showDivergence && <DivergenceHistory signals={divSignals} loading={divLoading} error={divError} />}
+      <VolumeProfile symbol={symbol} data={vpData} loading={profile.loading} error={feedError(profile.error, "fx.vpFailed")} />
+      <ImbalanceHeatmap data={imbData} loading={imbalance.loading} error={feedError(imbalance.error, "fx.imbFailed")} />
+      {showDivergence && <DivergenceHistory signals={divSignals} loading={divergence.loading} error={feedError(divergence.error, "fx.divFailed")} />}
     </div>
   );
 }

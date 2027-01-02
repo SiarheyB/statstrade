@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { TrendingUp, TrendingDown, ChevronDown, ChevronUp, Download, Smartphone } from "lucide-react";
 import clsx from "clsx";
 import { ChartRuler } from "@/components/ChartRuler";
+import type { PerimetrPlatform } from "@/lib/perimetrFiles";
 import { useI18n } from "@/lib/i18n/provider";
 import { levelTypeLabel, signalLabel, directionLabel } from "@/lib/recommendations/labels";
 import { falseBreakoutBudget, returnMoveBudget, todayProgress, type MoveFeasibility } from "@/lib/recommendations/atrBudget";
@@ -96,6 +97,7 @@ type LevelSetup = {
 // рядом с числом в скобках дублируем его в реальной цене, а по наведению
 // показываем всплывающую подсказку с объяснением метрики и порога отбора.
 function QualityChips({ q, atr, bias }: { q: Quality | null | undefined; atr: number; bias: Bias }) {
+  const en = useI18n().locale === "en";
   // Строки, записанные до появления метрик качества, приходят без quality —
   // карточка должна просто обойтись без чипов, а не падать.
   if (!q) return null;
@@ -118,23 +120,23 @@ function QualityChips({ q, atr, bias }: { q: Quality | null | undefined; atr: nu
   // ДАЛЕКО (на целый ATR), и весь путь до уровня + прокол + возврат сделал
   // сегодняшний бар. Поэтому первый чип и его подсказка зависят от bias.
   const approachChip: { text: string; tooltip: string } | null =
-    bias === "breakout"
+    bias === "false_breakout_2b" ? null : bias === "breakout"
       ? closeDistanceAtr === null
         ? null
         : {
-            text: `закрытие в ${closeDistanceAtr.toFixed(2)}×ATR от уровня (${fmtPrice(closeDistanceAtr * atr)})`,
+            text: en ? `close ${closeDistanceAtr.toFixed(2)}×ATR from the level (${fmtPrice(closeDistanceAtr * atr)})` : `закрытие в ${closeDistanceAtr.toFixed(2)}×ATR от уровня (${fmtPrice(closeDistanceAtr * atr)})`,
             tooltip:
-              `ATR — средний дневной диапазон цены инструмента (здесь ${fmtPrice(atr)}), его «естественный шаг». ` +
+              en ? `ATR is the average daily range, here ${fmtPrice(atr)}. The last completed daily candle closed ${closeDistanceAtr.toFixed(2)}×ATR (about ${fmtPrice(closeDistanceAtr * atr)}) from the level. The usual limit is 0.25×ATR, or 0.5×ATR for a local pivot.` : `ATR — средний дневной диапазон цены инструмента (здесь ${fmtPrice(atr)}), его «естественный шаг». ` +
               `Последний закрытый день закрылся в ${closeDistanceAtr.toFixed(2)} такого шага от уровня — то есть ` +
               `примерно на ${fmtPrice(closeDistanceAtr * atr)} по цене. Чем ближе к нулю, тем плотнее подошли к уровню. ` +
-              `В подборку попадают только уровни с закрытием не дальше 0.25×ATR.`,
+              `Обычный предел — 0.25×ATR, для локальной опоры — 0.5×ATR.`,
           }
       : approachGapAtr === null
         ? null
         : {
-            text: `вчера не дошли ${approachGapAtr.toFixed(2)}×ATR до уровня (${fmtPrice(approachGapAtr * atr)})`,
+            text: en ? `yesterday’s gap to the level ${approachGapAtr.toFixed(2)}×ATR (${fmtPrice(approachGapAtr * atr)})` : `вчера не дошли ${approachGapAtr.toFixed(2)}×ATR до уровня (${fmtPrice(approachGapAtr * atr)})`,
             tooltip:
-              `ATR — средний дневной диапазон цены инструмента (здесь ${fmtPrice(atr)}), его «естественный шаг». ` +
+              en ? `ATR is the average daily range, here ${fmtPrice(atr)}. For a false breakout, price needs room to accelerate. Today’s bar must cover yesterday’s gap of ${approachGapAtr.toFixed(2)}×ATR (about ${fmtPrice(approachGapAtr * atr)}), cross the level and move back. The minimum gap is 1×ATR.` : `ATR — средний дневной диапазон цены инструмента (здесь ${fmtPrice(atr)}), его «естественный шаг». ` +
               `Для ложного пробоя нужно, чтобы вчера бар остановился ДАЛЕКО от уровня — тогда сегодняшнему бару ` +
               `придётся пройти весь этот путь, проколоть уровень и вернуться обратно за один день. Сейчас разрыв — ` +
               `${approachGapAtr.toFixed(2)}×ATR (≈${fmtPrice(approachGapAtr * atr)}). Чем больше, тем чище разгон. ` +
@@ -146,9 +148,9 @@ function QualityChips({ q, atr, bias }: { q: Quality | null | undefined; atr: nu
     crossings === null
       ? null
       : {
-          text: crossings === 0 ? "без запилов" : `запилов: ${crossings}`,
+          text: crossings === 0 ? (en ? "no repeated crossings" : "без запилов") : (en ? `crossings: ${crossings}` : `запилов: ${crossings}`),
           tooltip:
-            "Запил — сколько раз за последние ~60 дней закрытие цены перекладывалось то выше, то ниже уровня. " +
+            en ? "A crossing occurs when the close switches sides of the level. Repeated crossings over the last 60 days suggest the level is weak. At most one is allowed." : "Запил — сколько раз за последние ~60 дней закрытие цены перекладывалось то выше, то ниже уровня. " +
             "Много перекладок значит рынок не уважает уровень, а пилит его туда-сюда. Допускается не больше одной.",
         },
     falseBreakouts === null
@@ -156,35 +158,35 @@ function QualityChips({ q, atr, bias }: { q: Quality | null | undefined; atr: nu
       : {
           text:
             lastBarPierceAtr !== null && lastBarPierceAtr > 0
-              ? `прокол вчера ${lastBarPierceAtr.toFixed(2)}×ATR`
+              ? (en ? `yesterday’s penetration ${lastBarPierceAtr.toFixed(2)}×ATR` : `прокол вчера ${lastBarPierceAtr.toFixed(2)}×ATR`)
               : falseBreakouts === 0
-                ? "ложных пробоев не было"
+                ? (en ? "no false breakouts" : "ложных пробоев не было")
                 : deepestAtr === null
-                  ? `${falseBreakouts} ЛП`
-                  : `${falseBreakouts} ЛП, глубина ${deepestAtr.toFixed(2)}×ATR`,
+                  ? (en ? `false breakouts: ${falseBreakouts}` : `${falseBreakouts} ЛП`)
+                  : (en ? `false breakouts: ${falseBreakouts}, depth ${deepestAtr.toFixed(2)}×ATR` : `${falseBreakouts} ЛП, глубина ${deepestAtr.toFixed(2)}×ATR`),
           tooltip:
-            "Ложный пробой (ЛП) — бар, чей хай/лоу проколол уровень, но закрытие вернулось обратно. Глубина — на " +
+            en ? "In a false breakout, price crosses the level but closes back on the original side. Depth measures the distance beyond the level in ATR. A deep move may already have triggered nearby stops. Yesterday’s penetration is shown separately because the level has yet to hold for another day." : "Ложный пробой (ЛП) — бар, чей хай/лоу проколол уровень, но закрытие вернулось обратно. Глубина — на " +
             "сколько ATR цена успела уйти за уровень при проколе. Глубокий прокол значит, что стопы за уровнем уже " +
             "сняты, и энергии для настоящего пробоя может не хватить. Прокол на вчерашнем баре показывается отдельно: " +
             "после него ещё не было ни одного дня, который бы уровень удержал.",
         },
-    contamination === null
+    contamination === null || bias === "false_breakout_2b"
       ? null
       : {
-          text: `за уровнем чисто (${Math.round(contamination * 100)}%)`,
+          text: en ? `trading beyond the level (${Math.round(contamination * 100)}%)` : `за уровнем чисто (${Math.round(contamination * 100)}%)`,
           tooltip:
-            `Заражённость — доля дней за последние ~120, когда цена уже торговалась в зоне сразу за уровнем (ширина ` +
+            en ? `Price traded in the area up to 1×ATR beyond the level on ${Math.round(contamination * 100)}% of the last 120 days. Less activity leaves more room for a breakout. The limit is 10%.` : `Заражённость — доля дней за последние ~120, когда цена уже торговалась в зоне сразу за уровнем (ширина ` +
             `зоны — 1×ATR). Сейчас ${Math.round(contamination * 100)}% — там уже «топтались»; чем меньше, тем чище ` +
             `пробойная плоскость впереди. Порог отбора — не больше 10%.`,
         },
-    {
-      text: `запас хода ${runway}×ATR`,
+    bias === "false_breakout_2b" ? null : {
+      text: en ? `room to move ${runway}×ATR` : `запас хода ${runway}×ATR`,
       tooltip: runwayInfinite
-        ? "Запас хода — расстояние от уровня до ближайшего следующего значимого уровня в направлении движения. " +
-          "Впереди значимых уровней не нашлось — запас хода ничем не ограничен."
-        : `Запас хода — расстояние от уровня до ближайшего следующего значимого уровня в направлении движения, в ` +
+        ? (en ? "No further significant level was found in the direction of the move." : "Запас хода — расстояние от уровня до ближайшего следующего значимого уровня в направлении движения. " +
+          "Впереди значимых уровней не нашлось — запас хода ничем не ограничен.")
+        : (en ? `The nearest significant level in the direction of the move is ${runway}×ATR (about ${fmtPrice(Number(runway) * atr)}) away.` : `Запас хода — расстояние от уровня до ближайшего следующего значимого уровня в направлении движения, в ` +
           `шагах ATR. Здесь ${runway}×ATR (≈${fmtPrice(Number(runway) * atr)}) — на столько цена сможет пройти, ` +
-          `прежде чем упрётся в следующее препятствие.`,
+          `прежде чем упрётся в следующее препятствие.`),
     },
   ];
   return (
@@ -229,17 +231,17 @@ type Candle = { t: number; o: number; h: number; l: number; c: number; v?: numbe
 
 type FeatureValue = { enabled: boolean };
 
-const BIAS_FILTERS: { key: Bias | "all"; label: string }[] = [
-  { key: "all", label: "Все сетапы" },
-  { key: "breakout", label: "Пробой" },
-  { key: "false_breakout", label: "Ложный пробой" },
-  { key: "false_breakout_2b", label: "ЛП2Б" },
+const BIAS_FILTERS: { key: Bias | "all"; label: string; en: string }[] = [
+  { key: "all", label: "Все сетапы", en: "All setups" },
+  { key: "breakout", label: "Пробой", en: "Breakout" },
+  { key: "false_breakout", label: "Ложный пробой", en: "False breakout" },
+  { key: "false_breakout_2b", label: "ЛП2Б", en: "Two-bar false breakout" },
 ];
 
-const DIRECTION_FILTERS: { key: Direction | "all"; label: string }[] = [
-  { key: "all", label: "Оба направления" },
-  { key: "long", label: "Лонг" },
-  { key: "short", label: "Шорт" },
+const DIRECTION_FILTERS: { key: Direction | "all"; label: string; en: string }[] = [
+  { key: "all", label: "Оба направления", en: "Both directions" },
+  { key: "long", label: "Лонг", en: "Long" },
+  { key: "short", label: "Шорт", en: "Short" },
 ];
 
 // Число сетапов под фильтром — приглушённое, чтобы не спорить с подписью
@@ -249,15 +251,15 @@ function FilterCount({ value, active }: { value: number; active: boolean }) {
   return <span className={clsx("tabular-nums", active ? "text-accent/70" : "text-faint")}>{value}</span>;
 }
 
-const BIAS_LABELS: Record<Bias, string> = {
-  breakout: "Пробой",
-  false_breakout: "Ложный пробой",
-  false_breakout_2b: "ЛП2Б",
-};
+function biasLabel(bias: Bias, en: boolean): string {
+  const match = BIAS_FILTERS.find((item) => item.key === bias);
+  return match ? (en ? match.en : match.label) : bias;
+}
 
 // Цвет бейджа — по направлению сделки (лонг зелёный / шорт красный), а не по
 // типу сетапа: направление — то, что трейдеру нужно считать с карточки первым.
 function BiasBadge({ bias, direction }: { bias: Bias; direction: Direction }) {
+  const en = useI18n().locale === "en";
   const long = direction === "long";
   const Icon = long ? TrendingUp : TrendingDown;
   return (
@@ -268,7 +270,7 @@ function BiasBadge({ bias, direction }: { bias: Bias; direction: Direction }) {
       )}
     >
       <Icon size={12} />
-      {BIAS_LABELS[bias]} · {directionLabel(direction)}
+      {biasLabel(bias, en)} · {directionLabel(direction, en)}
     </span>
   );
 }
@@ -310,6 +312,7 @@ function LevelSnapshot({
 }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const { locale = "ru" } = useI18n();
+  const en = locale === "en";
   const [hover, setHover] = useState<{ index: number; y: number } | null>(null);
   if (candles.length === 0) return null;
 
@@ -374,7 +377,7 @@ function LevelSnapshot({
         className="w-full h-72"
         preserveAspectRatio="none"
         role="img"
-        aria-label="Дневной график вокруг уровня"
+        aria-label={en ? "Daily chart around the level" : "Дневной график вокруг уровня"}
         onMouseMove={handleMove}
         onMouseLeave={() => setHover(null)}
       >
@@ -456,7 +459,7 @@ function LevelSnapshot({
                   fontSize={11}
                   fill="var(--color-accent)"
                 >
-                  БСУ
+                  {en ? "Origin" : "БСУ"}
                 </text>
               </g>
             );
@@ -528,32 +531,37 @@ function LevelSnapshot({
 // чего процент, ни много это или мало. Поэтому везде рядом идёт та же
 // величина словами — «1.43 дневного хода» — и в цене инструмента, а ×ATR
 // остаётся короткой подписью для тех, кто привык считать в ATR.
-function atrWords(atrTimes: number): string {
+function atrWords(atrTimes: number, en: boolean): string {
   // Меньше одного хода понятнее в процентах («44% дневного хода»), больше —
   // в самих ходах («2.08 дневного хода»): проценты за сотню уже не читаются.
   if (!Number.isFinite(atrTimes)) return "—";
   return atrTimes < 1
-    ? `${Math.round(atrTimes * 100)}% дневного хода`
-    : `${atrTimes.toFixed(2)} дневного хода`;
+    ? (en ? `${Math.round(atrTimes * 100)}% of the daily range` : `${Math.round(atrTimes * 100)}% дневного хода`)
+    : (en ? `${atrTimes.toFixed(2)} times the daily range` : `${atrTimes.toFixed(2)} дневного хода`);
 }
 
 /** «8 дней из 10» вместо «80% дней» — так частота читается без пересчёта. */
-function oddsWords(share: number): string {
-  if (!Number.isFinite(share) || share <= 0) return "почти никогда";
-  if (share >= 0.5) return `${Math.round(share * 10)} дней из 10`;
-  return `1 день из ${Math.max(2, Math.round(1 / share))}`;
+function oddsWords(share: number, en: boolean): string {
+  if (!Number.isFinite(share) || share <= 0) return en ? "almost never" : "почти никогда";
+  if (share >= 0.5) return en ? `${Math.round(share * 10)} days out of 10` : `${Math.round(share * 10)} дней из 10`;
+  return en ? `1 day in ${Math.max(2, Math.round(1 / share))}` : `1 день из ${Math.max(2, Math.round(1 / share))}`;
 }
 
-const FEASIBILITY: Record<MoveFeasibility, { text: string; bar: string; note: string }> = {
-  routine: { text: "text-profit", bar: "bg-profit", note: "обычный дневной ход" },
-  stretch: { text: "text-warn", bar: "bg-warn", note: "ход больше обычного" },
-  unlikely: { text: "text-loss", bar: "bg-loss", note: "ход, который бывает редко" },
+const FEASIBILITY: Record<MoveFeasibility, { text: string; bar: string; note: string; english: string }> = {
+  routine: { text: "text-profit", bar: "bg-profit", note: "обычный дневной ход", english: "typical daily move" },
+  stretch: { text: "text-warn", bar: "bg-warn", note: "ход больше обычного", english: "larger than usual" },
+  unlikely: { text: "text-loss", bar: "bg-loss", note: "ход, который бывает редко", english: "rare move" },
 };
+
+function feasibilityNote(tone: MoveFeasibility, en: boolean): string {
+  return en ? FEASIBILITY[tone].english : FEASIBILITY[tone].note;
+}
 
 // Линейка дневного хода: 0..3 ATR с засечками на каждом ATR. Заполнение —
 // сколько нужно пройти сегодня; отдельной меткой показан ход, уже сделанный
 // текущим баром, чтобы «нужно» и «уже прошли» читались на одной шкале.
 function AtrRuler({ needAtr, doneAtr, tone }: { needAtr: number; doneAtr?: number; tone: MoveFeasibility }) {
+  const en = useI18n().locale === "en";
   const MAX = 3;
   const pct = (v: number) => Math.min(100, Math.max(0, (v / MAX) * 100));
   return (
@@ -570,7 +578,7 @@ function AtrRuler({ needAtr, doneAtr, tone }: { needAtr: number; doneAtr?: numbe
           <div
             className="absolute -top-1 h-4 w-0.5 rounded bg-fg"
             style={{ left: `${pct(doneAtr)}%` }}
-            title={`сегодня уже пройдено ${doneAtr.toFixed(2)}×ATR`}
+            title={en ? `moved ${doneAtr.toFixed(2)}×ATR today` : `сегодня уже пройдено ${doneAtr.toFixed(2)}×ATR`}
           />
         )}
       </div>
@@ -593,7 +601,7 @@ function AtrRuler({ needAtr, doneAtr, tone }: { needAtr: number; doneAtr?: numbe
       {doneAtr != null && doneAtr > 0 && (
         <div className="mt-0.5 text-[10px] text-faint">
           <span className="mr-1 inline-block h-2 w-0.5 translate-y-[1px] rounded bg-fg" />
-          сегодня пройдено {doneAtr.toFixed(2)}×ATR
+          {en ? "moved today" : "сегодня пройдено"} {doneAtr.toFixed(2)}×ATR
         </div>
       )}
     </div>
@@ -618,6 +626,7 @@ function AtrPanel({
   /** Момент, на который актуален сегодняшний бар (null — данные из суточного скана). */
   liveBarAt: number | null;
 }) {
+  const en = useI18n().locale === "en";
   const atr = setup.atr;
   if (!(atr > 0)) return null;
   const atrPctOfPrice = (atr / setup.currentPrice) * 100;
@@ -658,29 +667,28 @@ function AtrPanel({
       <div className="grid gap-3 sm:grid-cols-2 sm:divide-x sm:divide-border">
         <div className="sm:pr-3">
           <div className="text-[11px] uppercase tracking-wide text-faint">
-            <Hint text="ATR — средний дневной ход: на столько цена в среднем гуляет за день, от минимума до максимума. Это мерка «много или мало»: пройти один дневной ход инструменту обычно, полтора — уже нечасто, два — редко. Все расстояния в карточке заодно показаны в дневных ходах, чтобы было видно, реалистично ли это за один день.">
-              Дневной ход (ATR)
+            <Hint text={en ? "ATR measures the average daily range from low to high. One daily range is common, one and a half is less common, and two are rare. Compare distances in ATR to estimate whether the move could fit into a single day." : "ATR — средний дневной ход: на столько цена в среднем гуляет за день, от минимума до максимума. Это мерка «много или мало»: пройти один дневной ход инструменту обычно, полтора — уже нечасто, два — редко. Все расстояния в карточке заодно показаны в дневных ходах, чтобы было видно, реалистично ли это за один день."}>
+              {en ? "Daily range (ATR)" : "Дневной ход (ATR)"}
             </Hint>
           </div>
           <div className="mt-0.5 flex items-baseline gap-2">
             <span className="text-lg font-semibold">{fmtAtrPrice(atr)}</span>
-            <span className="text-xs text-muted">≈ {atrPctOfPrice.toFixed(1)}% цены</span>
+            <span className="text-xs text-muted">≈ {atrPctOfPrice.toFixed(1)}{en ? "% of price" : "% цены"}</span>
           </div>
           <div className="mt-1 text-xs text-muted">
-            За обычный день цена проходит примерно столько — от минимума дня до максимума. Считаем по пяти
-            последним обычным дням: слишком большие и слишком мелкие дни в расчёт не идут.
+            {en ? "The typical distance between the daily low and high, based on the last five ordinary days. Unusually large and small ranges are excluded." : "За обычный день цена проходит примерно столько — от минимума дня до максимума. Считаем по пяти последним обычным дням: слишком большие и слишком мелкие дни в расчёт не идут."}
           </div>
           {progress && (
             <div className="mt-2 text-xs">
               <span className="text-faint">
-                Сегодня прошла{liveBarAt ? ` (на ${fmtTime(liveBarAt)})` : " (по данным ночного скана)"}:{" "}
+                {en ? "Moved today" : "Сегодня прошла"}{liveBarAt ? (en ? ` (as of ${fmtTime(liveBarAt)})` : ` (на ${fmtTime(liveBarAt)})`) : (en ? " (overnight scan)" : " (по данным ночного скана)")}:{" "}
               </span>
               <span className={progress.exhausted ? "text-warn" : "text-fg"}>
                 {fmtAtrPrice(progress.movedAtr * atr)}
               </span>
-              <span className="text-faint"> — это {Math.round(progress.movedPct)}% дневного хода</span>
+              <span className="text-faint"> {en ? "or" : "— это"} {Math.round(progress.movedPct)}{en ? "% of the daily range" : "% дневного хода"}</span>
               {progress.exhausted && (
-                <span className="text-warn"> — дневной ход почти выбран, на импульс сегодня рассчитывать поздно</span>
+                <span className="text-warn"> {en ? "— almost all of the usual daily range has been covered" : "— дневной ход почти выбран, на импульс сегодня рассчитывать поздно"}</span>
               )}
             </div>
           )}
@@ -690,7 +698,7 @@ function AtrPanel({
           {budget ? (
             <>
               <div className="text-[11px] uppercase tracking-wide text-faint">
-                {is2b ? "Чтобы ЛП2Б состоялся завтра" : "Чтобы ложный пробой состоялся сегодня"}
+                {is2b ? (en ? "For a two-bar false breakout tomorrow" : "Чтобы ЛП2Б состоялся завтра") : (en ? "For a false breakout today" : "Чтобы ложный пробой состоялся сегодня")}
               </div>
               <div className="mt-0.5 flex items-baseline gap-2">
                 {/* Сначала цена, потом «сколько это дневных ходов»: цифра
@@ -699,7 +707,7 @@ function AtrPanel({
                   {fmtAtrPrice(budget.totalPrice)}
                 </span>
                 <span className="text-xs text-muted">
-                  {is2b ? "обратный путь" : "размах бара"} ≈ {atrWords(budget.totalAtr)}
+                  {is2b ? (en ? "return distance" : "обратный путь") : (en ? "bar range" : "размах бара")} ≈ {atrWords(budget.totalAtr, en)}
                 </span>
               </div>
               {/* У 2Б бюджет считается на ЗАВТРАШНИЙ бар, поэтому ход,
@@ -713,41 +721,37 @@ function AtrPanel({
               <div className="mt-2 text-xs text-muted">
                 {is2b ? (
                   <>
-                    Уровень уже пробит, и закрылись всего в{" "}
-                    {fmtAtrPrice((budget.totalAtr - 0.08) * atr)} за ним — завтрашнему бару остаётся вернуть
-                    цену обратно под уровень. Это короткий путь: в отличие от обычного ЛП, идти до уровня уже
-                    не нужно.
+                    {en ? "Price crossed the level and closed just" : "Уровень уже пробит, и закрылись всего в"}{" "}
+                    {fmtAtrPrice((budget.totalAtr - 0.08) * atr)} {en ? "beyond it. Tomorrow’s bar only needs to move back across the level." : "за ним — завтрашнему бару остаётся вернуть цену обратно под уровень. Это короткий путь: в отличие от обычного ЛП, идти до уровня уже не нужно."}
                   </>
                 ) : (
                   <>
-                    Одним баром: дойти до уровня — {fmtAtrPrice(budget.toLevelAtr * atr)} (
-                    {atrWords(budget.toLevelAtr)}), проколоть его — ещё{" "}
-                    {fmtAtrPrice(budget.pierceAtr * atr)}, и вернуться обратно.
+                    {en ? "In one bar, cover the distance to the level of" : "Одним баром: дойти до уровня —"} {fmtAtrPrice(budget.toLevelAtr * atr)} (
+                    {atrWords(budget.toLevelAtr, en)}{en ? "), move beyond it by another" : "), проколоть его — ещё"}{" "}
+                    {fmtAtrPrice(budget.pierceAtr * atr)}{en ? ", then return." : ", и вернуться обратно."}
                   </>
                 )}
               </div>
               <div className="mt-1 text-xs">
                 <span className={FEASIBILITY[budget.feasibility].text}>
-                  {FEASIBILITY[budget.feasibility].note}
+                  {feasibilityNote(budget.feasibility, en)}
                 </span>
                 <span className="text-faint">
                   {" "}
-                  — так широко инструмент ходит примерно {oddsWords(budget.oddsShare)}
-                  {budget.feasibility !== "routine" && ", а укладывается в один дневной ход — 8 дней из 10"}.
+                  {en ? "— moves this large occur about" : "— так широко инструмент ходит примерно"} {oddsWords(budget.oddsShare, en)}
+                  {budget.feasibility !== "routine" && (en ? ", compared with 8 days out of 10 within one daily range" : ", а укладывается в один дневной ход — 8 дней из 10")}.
                 </span>
               </div>
               {is2b && returned2bToday && (
                 <div className="mt-1 text-xs text-profit">
-                  Возврат уже начался: сегодня цена ушла обратно за уровень ({fmtAtrPrice(livePrice!)}). Сетап
-                  отрабатывается прямо сейчас, заготовка на завтра может быть уже неактуальна.
+                  {en ? "Price has already crossed back today (" : "Возврат уже начался: сегодня цена ушла обратно за уровень ("}{fmtAtrPrice(livePrice!)}{en ? "). The setup is playing out now and may no longer be relevant tomorrow." : "). Сетап отрабатывается прямо сейчас, заготовка на завтра может быть уже неактуальна."}
                 </div>
               )}
               {liveShifted && liveBudget && (
                 <div className="mt-1 text-xs text-faint">
-                  Считаем от цены закрытия {fmtDate(setup.candlesTo)}. Сейчас цена {fmtAtrPrice(livePrice!)} — от
-                  неё нужно{" "}
+                  {en ? "Based on the closing price for" : "Считаем от цены закрытия"} {fmtDate(setup.candlesTo)}{en ? ". The current price is" : ". Сейчас цена"} {fmtAtrPrice(livePrice!)} {en ? "and the required move is" : "— от неё нужно"}{" "}
                   <span className={FEASIBILITY[liveBudget.feasibility].text}>
-                    {fmtAtrPrice(liveBudget.totalPrice)} ({atrWords(liveBudget.totalAtr)})
+                    {fmtAtrPrice(liveBudget.totalPrice)} ({atrWords(liveBudget.totalAtr, en)})
                   </span>
                   .
                 </div>
@@ -769,26 +773,24 @@ function AtrPanel({
                 const tone = atLevel || enoughLeft !== false ? "text-profit" : "text-warn";
                 return (
                   <>
-                    <div className="text-[11px] uppercase tracking-wide text-faint">Путь до уровня</div>
+                    <div className="text-[11px] uppercase tracking-wide text-faint">{en ? "Distance to the level" : "Путь до уровня"}</div>
                     <div className="mt-0.5 flex items-baseline gap-2">
                       <span className={clsx("text-lg font-semibold", tone)}>
-                        {closeDistanceAtr !== null ? fmtAtrPrice(closeDistanceAtr * atr) : "вплотную"}
+                        {closeDistanceAtr !== null ? fmtAtrPrice(closeDistanceAtr * atr) : (en ? "at the level" : "вплотную")}
                       </span>
                       {closeDistanceAtr !== null && (
-                        <span className="text-xs text-muted">≈ {atrWords(closeDistanceAtr)}</span>
+                        <span className="text-xs text-muted">≈ {atrWords(closeDistanceAtr, en)}</span>
                       )}
                     </div>
                     <div className="mt-2 text-xs text-muted">
                       {atLevel ? (
                         <>
-                          Для пробоя весь путь уже пройден: последний день закрылся вплотную к уровню, и бару
-                          остаётся только пройти сам уровень — отдельный запас хода на подход не нужен.
+                          {en ? "The last daily candle closed right at the level. The next bar can break through without a separate approach." : "Для пробоя весь путь уже пройден: последний день закрылся вплотную к уровню, и бару остаётся только пройти сам уровень — отдельный запас хода на подход не нужен."}
                         </>
                       ) : (
                         <>
-                          Последний день закрылся не на самом уровне: до него ещё{" "}
-                          {fmtAtrPrice(closeDistanceAtr! * atr)}. Бару нужно сначала пройти это расстояние и
-                          только потом пробивать уровень.
+                          {en ? "The last daily candle closed short of the level by" : "Последний день закрылся не на самом уровне: до него ещё"}{" "}
+                          {fmtAtrPrice(closeDistanceAtr! * atr)}{en ? ". The bar must cover this distance before a breakout." : ". Бару нужно сначала пройти это расстояние и только потом пробивать уровень."}
                         </>
                       )}
                     </div>
@@ -796,23 +798,20 @@ function AtrPanel({
                       <div className={clsx("mt-1 text-xs", enoughLeft ? "text-faint" : "text-warn")}>
                         {enoughLeft ? (
                           <>
-                            Из обычного дневного хода сегодня осталось ещё{" "}
-                            {fmtAtrPrice(progress.leftAtr * atr)} ({Math.round(progress.leftAtr * 100)}%) — на
-                            подход хватает.
+                            {en ? "Remaining daily range" : "Из обычного дневного хода сегодня осталось ещё"}{" "}
+                            {fmtAtrPrice(progress.leftAtr * atr)} ({Math.round(progress.leftAtr * 100)}{en ? "%) — enough to reach the level." : "%) — на подход хватает."}
                           </>
                         ) : (
                           <>
-                            Из обычного дневного хода сегодня осталось{" "}
-                            {fmtAtrPrice(progress.leftAtr * atr)} ({Math.round(progress.leftAtr * 100)}%) —
-                            меньше, чем нужно только на подход к уровню. Сегодня до пробоя, скорее всего, не
-                            дойдёт.
+                            {en ? "Remaining daily range" : "Из обычного дневного хода сегодня осталось"}{" "}
+                            {fmtAtrPrice(progress.leftAtr * atr)} ({Math.round(progress.leftAtr * 100)}{en ? "%) — less than the distance to the level. A breakout today is unlikely." : "%) — меньше, чем нужно только на подход к уровню. Сегодня до пробоя, скорее всего, не дойдёт."}
                           </>
                         )}
                       </div>
                     )}
                     {progress && atLevel && !progress.exhausted && (
                       <div className="mt-1 text-xs text-faint">
-                        Из обычного дневного хода сегодня осталось ещё{" "}
+                        {en ? "Remaining daily range" : "Из обычного дневного хода сегодня осталось ещё"}{" "}
                         {fmtAtrPrice(progress.leftAtr * atr)} ({Math.round(progress.leftAtr * 100)}%).
                       </div>
                     )}
@@ -842,6 +841,7 @@ function SetupCard({
   alert: LevelAlert | null;
   onAlertChange: (next: LevelAlert | null) => void;
 }) {
+  const en = useI18n().locale === "en";
   const [open, setOpen] = useState(false);
   // Требуемый ход показываем и в свёрнутой шапке: по нему список
   // просматривают, не раскрывая каждую карточку. Считается от цены анализа —
@@ -855,6 +855,7 @@ function SetupCard({
         : null;
   const [candles, setCandles] = useState<Candle[] | null>(null);
   const [liveBarAt, setLiveBarAt] = useState<number | null>(null);
+  const [candlesFailed, setCandlesFailed] = useState(false);
   const [loadingCandles, setLoadingCandles] = useState(false);
 
   async function toggle() {
@@ -862,6 +863,7 @@ function SetupCard({
     setOpen(next);
     if (next && !candles && !loadingCandles) {
       setLoadingCandles(true);
+      setCandlesFailed(false);
       try {
         const res = await fetch(`/api/recommendations/${setup.symbol}/candles`);
         if (res.ok) {
@@ -873,7 +875,11 @@ function SetupCard({
           const bsuIdx = all.findIndex((c) => Math.abs(c.t - Date.parse(setup.bsuAt)) < DAY_MS / 2);
           const need = bsuIdx >= 0 ? all.length - bsuIdx + 5 : 0;
           setCandles(all.slice(-Math.min(Math.max(60, need), 160)));
+        } else {
+          setCandlesFailed(true);
         }
+      } catch {
+        setCandlesFailed(true);
       } finally {
         setLoadingCandles(false);
       }
@@ -905,34 +911,34 @@ function SetupCard({
             <span className="font-semibold">{setup.symbol}</span>
             <BiasBadge bias={setup.bias} direction={setup.direction} />
             <Hint
-              text={`Как построен уровень: ${levelTypeLabel(setup.levelType)}. Тип показывает, откуда взялась эта цена — например откат, слом структуры, зеркальный уровень или локальная опорная точка. Чем «структурнее» тип, тем чаще рынок его уважает.`}
+              text={en ? `Level origin — ${levelTypeLabel(setup.levelType, en)}. The type identifies how the level formed, for example on a pullback, a break of structure, a role reversal or a local pivot.` : `Как построен уровень: ${levelTypeLabel(setup.levelType, en)}. Тип показывает, откуда взялась эта цена — например откат, слом структуры, зеркальный уровень или локальная опорная точка. Чем «структурнее» тип, тем чаще рынок его уважает.`}
               className="text-xs text-muted"
             >
-              {levelTypeLabel(setup.levelType)}
+              {levelTypeLabel(setup.levelType, en)}
             </Hint>
           </div>
           <div className="relative text-sm text-muted mt-1">
-            <Hint text="Цена уровня — линия, от которой считается весь сетап. Именно её цена должна пробить (для пробоя) или проколоть и вернуться (для ложного пробоя).">
-              Уровень {setup.levelPrice}
+            <Hint text={en ? "The price that must be crossed for a breakout, or crossed and then reclaimed for a false breakout." : "Цена уровня — линия, от которой считается весь сетап. Именно её цена должна пробить (для пробоя) или проколоть и вернуться (для ложного пробоя)."}>
+              {en ? "Level" : "Уровень"} {setup.levelPrice}
             </Hint>{" "}
             ·{" "}
-            <Hint text={`Цена закрытия последнего проанализированного дня (${fmtDate(setup.candlesTo)}). Сегодняшний день ещё идёт и в расчёт сетапа не входит — раскройте карточку, чтобы увидеть текущее состояние.`}>
-              цена {setup.currentPrice}
+            <Hint text={en ? `Closing price on the last day analyzed (${fmtDate(setup.candlesTo)}). The current day is still in progress. Expand the card to see live data.` : `Цена закрытия последнего проанализированного дня (${fmtDate(setup.candlesTo)}). Сегодняшний день ещё идёт и в расчёт сетапа не входит — раскройте карточку, чтобы увидеть текущее состояние.`}>
+              {en ? "price" : "цена"} {setup.currentPrice}
             </Hint>{" "}
             ·{" "}
             <Hint
               text={
                 setup.bias === "false_breakout_2b"
-                  ? `Насколько цена уже ушла ЗА уровень — она его пробила и закрылась с другой стороны. Мерка — дневной ход (ATR), то есть сколько инструмент обычно проходит за день: ${setup.distanceAtr.toFixed(2)}×ATR это ${(setup.distanceAtr * 100).toFixed(0)}% обычного дневного движения.`
-                  : `Сколько цене осталось пройти до уровня. Мерка — дневной ход (ATR), то есть сколько инструмент обычно проходит за день от минимума до максимума: ${setup.distanceAtr.toFixed(2)}×ATR значит ${(setup.distanceAtr * 100).toFixed(0)}% такого дня. Чем меньше, тем ближе цена к уровню; больше 1 — за один день, скорее всего, не дойдёт.`
+                  ? (en ? `Price closed on the other side of the level, ${setup.distanceAtr.toFixed(2)}×ATR beyond it. This is ${(setup.distanceAtr * 100).toFixed(0)}% of the typical daily range.` : `Насколько цена уже ушла ЗА уровень — она его пробила и закрылась с другой стороны. Мерка — дневной ход (ATR), то есть сколько инструмент обычно проходит за день: ${setup.distanceAtr.toFixed(2)}×ATR это ${(setup.distanceAtr * 100).toFixed(0)}% обычного дневного движения.`)
+                  : (en ? `The remaining distance to the level is ${setup.distanceAtr.toFixed(2)}×ATR, or ${(setup.distanceAtr * 100).toFixed(0)}% of the typical daily range. Values above 1 mean it may take more than a day to reach the level.` : `Сколько цене осталось пройти до уровня. Мерка — дневной ход (ATR), то есть сколько инструмент обычно проходит за день от минимума до максимума: ${setup.distanceAtr.toFixed(2)}×ATR значит ${(setup.distanceAtr * 100).toFixed(0)}% такого дня. Чем меньше, тем ближе цена к уровню; больше 1 — за один день, скорее всего, не дойдёт.`)
               }
             >
-              {setup.bias === "false_breakout_2b" ? "за уровнем" : "до уровня"}{" "}
+              {setup.bias === "false_breakout_2b" ? (en ? "beyond level" : "за уровнем") : (en ? "to level" : "до уровня")}{" "}
               {setup.distanceAtr.toFixed(2)}×ATR
             </Hint>{" "}
             ·{" "}
-            <Hint text={`Сила уровня — сколько раз рынок на него отреагировал: касания, отбои, развороты. Здесь ${setup.strength}. Чем больше, тем больше участников видят эту цену и тем серьёзнее уровень.`}>
-              сила {setup.strength}
+            <Hint text={en ? `Strength counts touches, bounces and reversals at the level. This level has had ${setup.strength} reactions.` : `Сила уровня — сколько раз рынок на него отреагировал: касания, отбои, развороты. Здесь ${setup.strength}. Чем больше, тем больше участников видят эту цену и тем серьёзнее уровень.`}>
+              {en ? "strength" : "сила"} {setup.strength}
             </Hint>
             {headBudget && (
               <>
@@ -940,12 +946,12 @@ function SetupCard({
                 <Hint
                   text={
                     setup.bias === "false_breakout_2b"
-                      ? `Сколько завтрашнему бару пройти, чтобы вернуть цену обратно за уровень: ${atrWords(headBudget.totalAtr)} (${headBudget.totalAtr.toFixed(2)}×ATR). ${FEASIBILITY[headBudget.feasibility].note[0].toUpperCase()}${FEASIBILITY[headBudget.feasibility].note.slice(1)}: такой день бывает примерно ${oddsWords(headBudget.oddsShare)}.`
-                      : `Сколько сегодняшнему бару нужно пройти, чтобы сетап состоялся: дойти до уровня, проколоть его и вернуться — итого ${atrWords(headBudget.totalAtr)} размаха (${headBudget.totalAtr.toFixed(2)}×ATR, то есть ${(headBudget.totalAtr * 100).toFixed(0)}% обычного дневного движения). ${FEASIBILITY[headBudget.feasibility].note[0].toUpperCase()}${FEASIBILITY[headBudget.feasibility].note.slice(1)}: такой день бывает примерно ${oddsWords(headBudget.oddsShare)}.`
+                      ? (en ? `Tomorrow’s bar needs to move ${atrWords(headBudget.totalAtr, en)} (${headBudget.totalAtr.toFixed(2)}×ATR) to cross back. The move is classed as “${feasibilityNote(headBudget.feasibility, en)}” and occurs about ${oddsWords(headBudget.oddsShare, en)}.` : `Сколько завтрашнему бару пройти, чтобы вернуть цену обратно за уровень: ${atrWords(headBudget.totalAtr, en)} (${headBudget.totalAtr.toFixed(2)}×ATR). ${FEASIBILITY[headBudget.feasibility].note[0].toUpperCase()}${FEASIBILITY[headBudget.feasibility].note.slice(1)}: такой день бывает примерно ${oddsWords(headBudget.oddsShare, en)}.`)
+                      : (en ? `Today’s bar must reach the level, cross it and return. This takes ${atrWords(headBudget.totalAtr, en)} (${headBudget.totalAtr.toFixed(2)}×ATR, or ${(headBudget.totalAtr * 100).toFixed(0)}% of the typical daily range). Moves this large occur about ${oddsWords(headBudget.oddsShare, en)}.` : `Сколько сегодняшнему бару нужно пройти, чтобы сетап состоялся: дойти до уровня, проколоть его и вернуться — итого ${atrWords(headBudget.totalAtr, en)} размаха (${headBudget.totalAtr.toFixed(2)}×ATR, то есть ${(headBudget.totalAtr * 100).toFixed(0)}% обычного дневного движения). ${FEASIBILITY[headBudget.feasibility].note[0].toUpperCase()}${FEASIBILITY[headBudget.feasibility].note.slice(1)}: такой день бывает примерно ${oddsWords(headBudget.oddsShare, en)}.`)
                   }
                   className={FEASIBILITY[headBudget.feasibility].text}
                 >
-                  {setup.bias === "false_breakout_2b" ? "возврат" : "нужен ход"}{" "}
+                  {setup.bias === "false_breakout_2b" ? (en ? "return" : "возврат") : (en ? "required move" : "нужен ход")}{" "}
                   {headBudget.totalAtr.toFixed(2)}×ATR
                 </Hint>
               </>
@@ -954,10 +960,10 @@ function SetupCard({
               <>
                 {" · "}
                 <Hint
-                  text={`Оборот за последний день в долларах. Это про ликвидность: на тонком рынке цена ходит рывками, а вход и выход дороже из-за проскальзывания. Цвет: до $10 млн — тонко (красный), $10-20 млн — средне (жёлтый), больше $20 млн — комфортно (зелёный).`}
+                  text={en ? "Last day’s turnover in US dollars. Thin markets tend to have higher slippage. Red means under $10M, yellow $10M–$20M, and green over $20M." : `Оборот за последний день в долларах. Это про ликвидность: на тонком рынке цена ходит рывками, а вход и выход дороже из-за проскальзывания. Цвет: до $10 млн — тонко (красный), $10-20 млн — средне (жёлтый), больше $20 млн — комфортно (зелёный).`}
                   className={volumeClass(setup.lastVolume)}
                 >
-                  объём {fmtVolume(setup.lastVolume)}
+                  {en ? "volume" : "объём"} {fmtVolume(setup.lastVolume)}
                 </Hint>
               </>
             )}
@@ -982,14 +988,14 @@ function SetupCard({
           <div className="text-xs text-faint">
             {setup.bias === "false_breakout_2b"
               ? setup.currentPrice >= setup.levelPrice
-                ? "Уровень пробит вверх, закрылись над ним"
-                : "Уровень пробит вниз, закрылись под ним"
+                ? (en ? "Price broke and closed above the level" : "Уровень пробит вверх, закрылись над ним")
+                : (en ? "Price broke and closed below the level" : "Уровень пробит вниз, закрылись под ним")
               : setup.levelPrice >= setup.currentPrice
-                ? "Уровень выше цены"
-                : "Уровень ниже цены"}{" "}
-            · {BIAS_LABELS[setup.bias].toLowerCase()} отсюда отрабатывается в{" "}
+                ? (en ? "Level above price" : "Уровень выше цены")
+                : (en ? "Level below price" : "Уровень ниже цены")}{" "}
+            · {biasLabel(setup.bias, en).toLowerCase()} {en ? "direction" : "отсюда отрабатывается в"}{" "}
             <span className={setup.direction === "long" ? "text-profit" : "text-loss"}>
-              {directionLabel(setup.direction)}
+              {directionLabel(setup.direction, en)}
             </span>
           </div>
           <AtrPanel setup={setup} candles={candles} liveBarAt={liveBarAt} />
@@ -997,14 +1003,21 @@ function SetupCard({
           <QualityChips q={setup.quality} atr={setup.atr} bias={setup.bias} />
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <span className="text-accent">БСУ — {fmtDate(setup.bsuAt)}</span>
+            <span className="text-accent">{en ? "Origin bar —" : "БСУ —"} {fmtDate(setup.bsuAt)}</span>
             <span className="text-faint">
-              анализ по закрытию {fmtDate(setup.candlesTo)}; сегодняшний бар ещё формируется и показан
-              приглушённым
+              {en ? "based on the close of" : "анализ по закрытию"} {fmtDate(setup.candlesTo)}{en ? ". Today’s unfinished bar is dimmed" : "; сегодняшний бар ещё формируется и показан приглушённым"}
             </span>
           </div>
 
-          {loadingCandles && <div className="text-sm text-muted">Загрузка…</div>}
+          {loadingCandles && <div className="text-sm text-muted">{en ? "Loading…" : "Загрузка…"}</div>}
+          {candlesFailed && (
+            <div role="alert" className="text-sm text-loss">
+              {en ? "Could not load the chart. Reopen this card to retry." : "Не удалось загрузить график. Откройте карточку ещё раз."}
+            </div>
+          )}
+          {candles && candles.length === 0 && (
+            <div className="text-sm text-muted">{en ? "No candles available." : "Свечей пока нет."}</div>
+          )}
           {candles && candles.length > 0 && (
             <LevelSnapshot
               candles={candles}
@@ -1017,28 +1030,28 @@ function SetupCard({
 
           <div className="grid sm:grid-cols-2 gap-3 text-sm">
             <div>
-              <div className="font-medium text-profit mb-1">За пробой</div>
+              <div className="font-medium text-profit mb-1">{en ? "Breakout factors" : "За пробой"}</div>
               {setup.signals.for.length === 0 ? (
                 <div className="text-faint">—</div>
               ) : (
                 <ul className="space-y-0.5">
                   {setup.signals.for.map((s) => (
                     <li key={s} className="text-muted">
-                      + {signalLabel(s)}
+                      + {signalLabel(s, en)}
                     </li>
                   ))}
                 </ul>
               )}
             </div>
             <div>
-              <div className="font-medium text-loss mb-1">За ложный пробой</div>
+              <div className="font-medium text-loss mb-1">{en ? "False breakout factors" : "За ложный пробой"}</div>
               {setup.signals.against.length === 0 ? (
                 <div className="text-faint">—</div>
               ) : (
                 <ul className="space-y-0.5">
                   {setup.signals.against.map((s) => (
                     <li key={s} className="text-muted">
-                      − {signalLabel(s)}
+                      − {signalLabel(s, en)}
                     </li>
                   ))}
                 </ul>
@@ -1051,8 +1064,8 @@ function SetupCard({
   );
 }
 
-export default function RecommendationsView() {
-  useI18n();
+export default function RecommendationsView({ downloads = [] }: { downloads?: PerimetrPlatform[] }) {
+  const en = useI18n().locale === "en";
   const [feature, setFeature] = useState<FeatureValue | null>(null);
   const [setups, setSetups] = useState<LevelSetup[]>([]);
   // Подписки на уровни — одним запросом на всю страницу, а не по одному из
@@ -1062,6 +1075,7 @@ export default function RecommendationsView() {
   const [filter, setFilter] = useState<Bias | "all">("all");
   const [directionFilter, setDirectionFilter] = useState<Direction | "all">("all");
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -1071,6 +1085,7 @@ export default function RecommendationsView() {
       ]);
       if (featureRes.ok) setFeature((await featureRes.json()).value);
       if (setupsRes.ok) setSetups((await setupsRes.json()).setups ?? []);
+      else setFailed(true);
       // Отдельно и без ожидания: список уровней важнее, а колокольчики
       // дорисуются, когда приедут. Ошибку глотаем — уведомления это
       // дополнение к странице, а не условие её работы.
@@ -1078,13 +1093,12 @@ export default function RecommendationsView() {
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => j && setAlerts(j.alerts ?? []))
         .catch(() => {});
-      setLoading(false);
     }
-    load();
+    void load().catch(() => setFailed(true)).finally(() => setLoading(false));
   }, []);
 
   if (!loading && feature && !feature.enabled) {
-    return <div className="p-6 text-muted">Функция «Рекомендации» отключена.</div>;
+    return <div className="p-6 text-muted">{en ? "Recommendations are disabled." : "Функция «Рекомендации» отключена."}</div>;
   }
 
   const filtered = setups.filter(
@@ -1112,14 +1126,15 @@ export default function RecommendationsView() {
   return (
     <div className="p-4 md:p-6 space-y-4 max-w-4xl mx-auto">
       <div>
-        <h1 className="text-xl font-semibold">Рекомендации</h1>
+        <h1 className="text-xl font-semibold">{en ? "Recommendations" : "Рекомендации"}</h1>
         <p className="text-sm text-muted mt-1">
+          {en ? "Daily watchlist of Binance USDT perpetuals with at least $1M in daily turnover. We show one setup per instrument near a recent level, formed in the last six months. Use these levels to prepare for the trading day." : <>
           Инструменты, готовые к торговле сегодня: из всех бессрочных USDT-контрактов Binance — крипта плюс
           золото, серебро и акции — остаются только те, где
           вчерашний день закрылся вплотную к уровню, слева нет распила и глубоких ложных пробоев, а за
           уровнем пусто. Уровни берём только свежие — образованные за последние полгода. Инструменты с
           дневным оборотом меньше $1 млн не показываем совсем: на таком стакане исполнение съедает сетап. На инструмент — один, самый сильный сетап. Не сигнал «покупай/продавай» — только
-          подготовка к торговому дню, решение за вами.
+          подготовка к торговому дню, решение за вами.</>}
         </p>
       </div>
 
@@ -1129,28 +1144,23 @@ export default function RecommendationsView() {
           deploy/nginx/nginx.conf). */}
       <div className="rounded-xl border border-border bg-surface p-4 flex flex-wrap items-center gap-3">
         <div className="flex-1 min-w-[200px]">
-          <div className="font-medium">ПЕРИМЕТР</div>
-          <div className="text-sm text-muted mt-0.5">Сканер торговых формаций</div>
+          <div className="font-medium">{en ? "PERIMETR" : "ПЕРИМЕТР"}</div>
+          <div className="text-sm text-muted mt-0.5">{en ? "Chart pattern scanner" : "Сканер торговых формаций"}</div>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <a
-            href="/api/perimetr/download/windows"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent/15 text-accent px-3 py-1.5 text-sm font-medium hover:bg-accent/25 transition"
-          >
-            <Download size={14} /> Windows
-          </a>
-          <a
-            href="/api/perimetr/download/mac"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent/15 text-accent px-3 py-1.5 text-sm font-medium hover:bg-accent/25 transition"
-          >
-            <AppleLogo size={14} /> macOS
-          </a>
-          <a
-            href="/api/perimetr/download/android"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent/15 text-accent px-3 py-1.5 text-sm font-medium hover:bg-accent/25 transition"
-          >
-            <Smartphone size={14} /> Android
-          </a>
+          {downloads.length === 0 && (
+            <span className="text-sm text-muted">{en ? "Downloads are currently unavailable." : "Установщики временно недоступны."}</span>
+          )}
+          {downloads.map(platform => (
+            <a key={platform}
+              href={`/api/perimetr/download/${platform}`}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent/15 text-accent px-3 py-1.5 text-sm font-medium hover:bg-accent/25 transition"
+            >
+              {platform === "windows" ? <><Download size={14} /> Windows</>
+                : platform === "mac" ? <><AppleLogo size={14} /> macOS</>
+                : <><Smartphone size={14} /> Android</>}
+            </a>
+          ))}
         </div>
       </div>
 
@@ -1165,7 +1175,7 @@ export default function RecommendationsView() {
               biasCounts[f.key] === 0 && filter !== f.key && "opacity-50",
             )}
           >
-            {f.label} <FilterCount value={biasCounts[f.key]} active={filter === f.key} />
+            {en ? f.en : f.label} <FilterCount value={biasCounts[f.key]} active={filter === f.key} />
           </button>
         ))}
       </div>
@@ -1181,15 +1191,21 @@ export default function RecommendationsView() {
               directionCounts[f.key] === 0 && directionFilter !== f.key && "opacity-50",
             )}
           >
-            {f.label} <FilterCount value={directionCounts[f.key]} active={directionFilter === f.key} />
+            {en ? f.en : f.label} <FilterCount value={directionCounts[f.key]} active={directionFilter === f.key} />
           </button>
         ))}
       </div>
 
       {loading ? (
-        <div className="text-muted text-sm">Загрузка…</div>
+        <div className="text-muted text-sm">{en ? "Loading…" : "Загрузка…"}</div>
+      ) : failed ? (
+        <div role="alert" className="text-sm text-loss">
+          {en ? "Could not load recommendations. Refresh the page to retry." : "Не удалось загрузить рекомендации. Обновите страницу."}
+        </div>
+      ) : filtered.length === 0 && setups.length > 0 ? (
+        <div className="text-muted text-sm">{en ? "No setups match these filters." : "Под эти фильтры сетапов нет."}</div>
       ) : filtered.length === 0 ? (
-        <div className="text-muted text-sm">Пока нет уровней рядом с ценой — данные обновляются раз в сутки.</div>
+        <div className="text-muted text-sm">{en ? "No levels near the current price. Data updates daily." : "Пока нет уровней рядом с ценой — данные обновляются раз в сутки."}</div>
       ) : (
         <div className="space-y-3">
           {filtered.map((s) => (

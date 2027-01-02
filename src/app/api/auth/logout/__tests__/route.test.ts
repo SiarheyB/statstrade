@@ -20,7 +20,8 @@ describe("Выход", () => {
 
   it.each([
     ["/login", () => POST(request("text/html,application/xhtml+xml"))],
-    ["/", exitDemo],
+    ["/", () => exitDemo(new Request("https://example.com/api/demo/exit", { method: "POST" }))],
+    ["/register", () => exitDemo(new Request("https://example.com/api/demo/exit?register=1", { method: "POST" }))],
   ] as const)("возвращает 303 на %s с удалением обеих cookie и защитой от позднего продления", async (path, exit) => {
     const res = await exit();
     expect(res.status).toBe(303);

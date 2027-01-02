@@ -1,7 +1,11 @@
 "use client";
 
+import { holdingLabels } from "../chartLabels";
+import { useDashboardLoad } from "../useDashboardLoad";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { StatsResponse } from "@/lib/types";
+import { accountLabel } from "@/lib/annotations";
 import { useI18n } from "@/lib/i18n/provider";
 import { Select } from "@/components/Select";
 import { EquityChart, DrawdownChart, Histogram } from "@/components/charts.lazy";
@@ -11,9 +15,8 @@ import { MonteCarloCard } from "@/components/MonteCarloCard";
 import { fmtRatio } from "@/lib/format";
 
 export default function AnalyticsPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [data, setData] = useState<StatsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
   const [accountId, setAccountId] = useState("all");
   const [accountsBal, setAccountsBal] = useState<{ id: string; capital: number | null }[]>([]);
 
@@ -28,19 +31,14 @@ export default function AnalyticsPage() {
     return set.length ? set.reduce((s, a) => s + (a.capital ?? 0), 0) : 10000;
   }, [accountsBal, accountId]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const params = new URLSearchParams({
-      accountId,
-      initialCapital: String(capital),
-    });
-    const res = await fetch(`/api/stats?${params}`);
-    if (res.ok) setData(await res.json());
-    setLoading(false);
+  const request = useCallback(async (signal: AbortSignal) => {
+    const params = new URLSearchParams({ accountId, initialCapital: String(capital) });
+    const res = await fetch(`/api/stats?${params}`, { signal });
+    if (!res.ok) throw Error();
+    const stats = await res.json();
+    if (!signal.aborted) setData(stats);
   }, [accountId, capital]);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { loading, failed } = useDashboardLoad(request);
 
   // Загружаем заданный пользователем капитал по каждому счёту (как на дашборде).
   useEffect(() => {
@@ -81,13 +79,15 @@ export default function AnalyticsPage() {
           <option value="all">{t("dash.allAccounts")}</option>
           {data?.accounts.map((a) => (
             <option key={a.id} value={a.id}>
-              {a.label} ({a.exchange})
+              {accountLabel(a.label, locale)} ({a.exchange})
             </option>
           ))}
         </Select>
       </div>
 
-      {loading ? (
+      {failed ? (
+        <div role="alert" className="text-sm text-loss">{t("common.error")}</div>
+      ) : loading ? (
         <div className="text-sm text-faint">{t("common.loading")}</div>
       ) : !m || m.tradeCount === 0 ? (
         <div className="card p-10 text-center text-muted">{t("dash.empty.noTradesText")}</div>
@@ -138,13 +138,13 @@ export default function AnalyticsPage() {
             <h3 className="font-medium text-sm mb-3">
               <Term desc={t("an.holdDistHint")}>{t("an.holdDist")}</Term>
             </h3>
-            <Histogram data={m.holdBins} height={220} />
+            <Histogram data={holdingLabels(m.holdBins, locale)} height={220} />
           </div>
 
           {/* Обе карточки теперь получают ГОТОВЫЙ результат с сервера:
               MFE/MAE лежат в БД, Monte Carlo считается в /api/monte-carlo.
               Массив сделок им больше не нужен — только область расчёта. */}
-          <ExitEfficiencyCard scope={m.scopeAccounts} accounts={data?.accounts ?? []} />
+          <ExitEfficiencyCard key={accountId} accountId={accountId} scope={m.scopeAccounts} accounts={data?.accounts ?? []} />
           <MonteCarloCard
             scope={m.scopeAccounts}
             accounts={data?.accounts ?? []}

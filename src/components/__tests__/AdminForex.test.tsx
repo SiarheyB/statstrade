@@ -3,6 +3,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import AdminForex from '@/components/AdminForex';
 
+const language = vi.hoisted(() => ({ locale: "ru" }));
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => language }));
+
 function makePayload(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     now: '2026-07-20T12:00:00Z',
@@ -36,6 +39,7 @@ function makePayload(overrides: Partial<Record<string, unknown>> = {}) {
 
 describe('AdminForex', () => {
   afterEach(() => {
+    language.locale = "ru";
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -167,6 +171,15 @@ describe('AdminForex', () => {
     expect(screen.getByText(/тики: раз в/).className).toContain('text-loss');
   });
 
+  it("localizes collector health and fallback errors in English", async () => {
+    language.locale = "en";
+    const payload = makePayload({ health: { ok: false, error: "FX_COLLECTOR_URL не задан" } });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => payload })));
+    const { container } = render(<AdminForex />);
+    expect(await screen.findByText("FX_COLLECTOR_URL is not set")).toBeInTheDocument();
+    expect(container.innerHTML).not.toMatch(/[а-яё]/i);
+  });
+
   it('shows loading state initially', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
     render(<AdminForex />);
@@ -181,7 +194,7 @@ describe('AdminForex', () => {
     await waitFor(() => {
       expect(screen.getByText(/forex-collector:/)).toBeInTheDocument();
     });
-    expect(screen.getByText(/online/)).toBeInTheDocument();
+    expect(screen.getByText(/в сети/)).toBeInTheDocument();
     // Finnhub теперь резерв: в штатном режиме он и должен быть «в резерве»,
     // а не «подключён» — данные идут из Dukascopy.
     expect(screen.getByText(/Finnhub WS: в резерве/)).toBeInTheDocument();

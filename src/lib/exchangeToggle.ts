@@ -1,5 +1,5 @@
 import { prisma } from "./db";
-import { EXCHANGE_IDS, SUPPORTED_EXCHANGES, type ExchangeId, type ExchangeMeta } from "./exchanges";
+import { EXCHANGE_IDS, SUPPORTED_EXCHANGES, type ExchangeId, type ExchangeMeta } from "./exchangeIds";
 
 // Вкл/выкл бирж для синхронизации. Отсутствие строки в ExchangeToggle = биржа
 // включена (дефолт), поэтому новые биржи доступны сразу после деплоя.

@@ -212,7 +212,7 @@ export default async function AdminSystemPage() {
                     <td className="px-3 py-2.5 text-right tabular-nums text-muted">{row.parts}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-muted">{fmtDay(row.oldest, nf)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-muted">
-                      {row.retentionDays === null ? t("admin.dash") : `${row.retentionDays} д`}
+                      {row.retentionDays === null ? t("admin.dash") : `${row.retentionDays} ${locale === "en" ? "d" : "д"}`}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-muted" title={t("admin.system.dropsAtHint")}>
                       {row.overdue > 0 ? t("admin.system.dropsNow") : fmtDay(row.dropsAt, nf)}

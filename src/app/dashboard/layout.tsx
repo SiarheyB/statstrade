@@ -20,9 +20,9 @@ export default async function DashboardLayout({
   const disabled = await disabledFeatures().catch(() => []);
 
   return (
-    <SyncProvider autoSync={!session.demo}>
+    <SyncProvider readOnly={session.demo === true} autoSync={!session.demo}>
       {/* Статус «онлайн» в админке, см. components/PresenceBeacon.tsx */}
-      <PresenceBeacon />
+      {!session.demo && <PresenceBeacon />}
       {/* Напоминания перед выходом новостей — поверх любой страницы кабинета. */}
       <EconCalAlerts />
       <SidebarProvider>

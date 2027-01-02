@@ -20,7 +20,7 @@ vi.mock('@/lib/sidebar/provider', () => ({
 // Mock next/link and next/navigation
 vi.mock('next/link', () => ({
   default: ({ href, children, onClick, className }: any) => (
-    <a href={href} onClick={onClick} className={className} data-testid="nav-link">
+    <a href={href} onClick={event => { event.preventDefault(); onClick?.(event); }} className={className} data-testid="nav-link">
       {children}
     </a>
   ),

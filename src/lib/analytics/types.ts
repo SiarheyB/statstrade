@@ -1,5 +1,6 @@
 // Minimal fill shape consumed by the analytics layer (subset of the Prisma Fill).
 export type FillInput = {
+  tradeId?: string;
   symbol: string;
   base: string;
   quote: string;
@@ -22,6 +23,7 @@ export type TradeResult = "win" | "loss" | "breakeven";
 
 // A reconstructed round-trip trade (open -> close of a position).
 export type RoundTripTrade = {
+  isDemo?: boolean;
   id: string;
   symbol: string;
   base: string;

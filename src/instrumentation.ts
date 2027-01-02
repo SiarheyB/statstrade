@@ -31,8 +31,8 @@ export async function register() {
   // (см. /api/exit-efficiency).
   import("./lib/analytics/mfe")
     .then(({ fillMissingMfe }) => fillMissingMfe({ limit: 50 }))
-    .then(({ filled, failed }) => {
-      if (filled || failed) console.log(`[mfe] посчитано ${filled}, не удалось ${failed}`);
+    .then(({ filled, failed, reasons }) => {
+      if (filled || failed) console.log(`[mfe] посчитано ${filled}, не удалось ${failed}`, reasons ?? {});
     })
     .catch((err) => console.error("[mfe] ошибка:", err));
 

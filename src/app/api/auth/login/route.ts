@@ -47,7 +47,7 @@ export async function POST(req: Request) {
     const user = await prisma.user.findUnique({ where: { email } });
     const ok = await verifyPassword(password, user?.password ?? DUMMY_HASH);
     if (!user || !user.password || !ok) {
-      return badRequest("Неверный email или пароль");
+      return badRequest("Неверный email или пароль", { code: "INVALID_CREDENTIALS" });
     }
 
     // 2FA enabled: defer the session until the TOTP code is verified.

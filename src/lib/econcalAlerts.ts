@@ -93,10 +93,21 @@ export function normalizeAlertSettings(raw: unknown): EconAlertSettings {
   };
 }
 
+let volatileSettings: string | null = null;
+
+export function readAlertSnapshot(): string {
+  if (volatileSettings !== null) return volatileSettings;
+  try {
+    return window.localStorage.getItem(ALERT_SETTINGS_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function loadAlertSettings(): EconAlertSettings {
   if (typeof window === "undefined") return { ...DEFAULT_ALERT_SETTINGS };
   try {
-    const raw = window.localStorage.getItem(ALERT_SETTINGS_KEY);
+    const raw = readAlertSnapshot();
     return normalizeAlertSettings(raw ? JSON.parse(raw) : null);
   } catch {
     return { ...DEFAULT_ALERT_SETTINGS };
@@ -107,7 +118,9 @@ export function saveAlertSettings(s: EconAlertSettings): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(ALERT_SETTINGS_KEY, JSON.stringify(s));
+    volatileSettings = null;
   } catch {
+    volatileSettings = JSON.stringify(s);
     // Приватный режим / переполненное хранилище: настройки просто не переживут
     // перезагрузку, показывать ошибку не за что.
   }

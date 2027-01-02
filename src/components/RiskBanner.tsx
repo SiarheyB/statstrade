@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 import { fmtUsd } from "@/lib/format";
+import { accountLabel as displayAccount } from "@/lib/annotations";
 import { useI18n } from "@/lib/i18n/provider";
 import { tzOffsetForServer } from "@/lib/timezone";
 import type { AccountRisk, LimitStatus } from "@/lib/risk";
@@ -18,7 +19,7 @@ const STYLES = {
 const RANK = { off: 0, ok: 1, warning: 2, breached: 3 } as const;
 
 export default function RiskBanner({ accountId }: { accountId: string }) {
-  const { t, timezone } = useI18n();
+  const { t, timezone, locale } = useI18n();
   const [risks, setRisks] = useState<RiskResp[]>([]);
   // Ephemeral dismiss: closes for now, reappears on a page refresh / remount.
   const [dismissed, setDismissed] = useState(false);
@@ -91,7 +92,7 @@ export default function RiskBanner({ accountId }: { accountId: string }) {
           <button
             onClick={() => setDismissed(true)}
             className="text-faint hover:text-fg transition shrink-0"
-            aria-label="close"
+            aria-label={locale === "ru" ? "Закрыть" : "close"}
           >
             <X size={15} />
           </button>
@@ -103,7 +104,7 @@ export default function RiskBanner({ accountId }: { accountId: string }) {
               key={r.accountId}
               className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
             >
-              <span className="font-medium text-fg shrink-0 min-w-[7rem]">{r.label}</span>
+              <span className="font-medium text-fg shrink-0 min-w-[7rem]">{displayAccount(r.label, locale)}</span>
               {r.limits.map((l, i) => (
                 <span key={l.key} className={`tabular-nums ${limitColor(l)}`}>
                   {i > 0 && <span className="text-faint mr-2">·</span>}

@@ -1,3 +1,4 @@
+import { SUPPORTED_EXCHANGES, isExchangeId } from "./exchangeIds";
 import { prisma } from "./db";
 
 const GUIDES_KEY = "exchange_setup_guides";
@@ -84,7 +85,7 @@ export const DEFAULT_EXCHANGE_GUIDES: Record<string, string> = {
 /**
  * Merge DB-stored overrides with code defaults and return the full guide map.
  */
-export async function getExchangeGuides(): Promise<Record<string, string>> {
+export async function getExchangeGuides(locale: "ru" | "en" = "ru"): Promise<Record<string, string>> {
   let guides = { ...DEFAULT_EXCHANGE_GUIDES };
   const row = await prisma.featureConfig.findUnique({
     where: { key: GUIDES_KEY },
@@ -95,6 +96,18 @@ export async function getExchangeGuides(): Promise<Record<string, string>> {
       guides = { ...guides, ...stored };
     } catch {
       // corrupt JSON, use defaults
+    }
+  }
+  if (locale === "en") {
+    // Older rows contain a complete copy of the defaults. Preserve custom guides.
+    for (const [id, guide] of Object.entries(guides)) {
+      if (!isExchangeId(id) || guide !== DEFAULT_EXCHANGE_GUIDES[id]) continue;
+      const { name, docsUrl, needsPassphrase } = SUPPORTED_EXCHANGES[id];
+      guides[id] = [
+        "1. Open [" + name + " API settings](" + docsUrl + ") and create a key.",
+        "2. Allow **read-only** access to balances and trade history. Keep trading and withdrawals disabled.",
+        "3. Save the **API key** and **secret**" + (needsPassphrase ? " and the **passphrase**." : "."),
+      ].join("\n");
     }
   }
   return guides;

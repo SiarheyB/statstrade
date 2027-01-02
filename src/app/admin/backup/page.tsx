@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { adminError } from "@/components/admin/adminLabels";
+import { useState, useEffect, useEffectEvent, useRef } from 'react';
 import { useI18n, type T } from '@/lib/i18n/provider';
 import {
   Database, Download, Upload, FileText, Clock, CheckCircle, AlertTriangle,
@@ -59,8 +60,8 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
-function formatDateTime(ts: number): string {
-  return new Date(ts).toLocaleString('ru-RU', {
+function formatDateTime(ts: number, locale: string): string {
+  return new Date(ts).toLocaleString(locale === 'en' ? 'en-US' : 'ru-RU', {
     day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
   });
 }
@@ -130,14 +131,14 @@ function BackupCard(props: {
 type BackupTab = 'operations' | 'files';
 
 export default function AdminBackupPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [tab, setTab] = useState<BackupTab>('operations');
   const [files, setFiles] = useState<BackupFile[]>([]);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [operations, setOperations] = useState<BackupOperation[]>([]);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesLoading, setFilesLoading] = useState(true);
   // У полоски состояния три вида, а не два: раньше «не success» рисовалось
   // крутящимся спиннером — упавшая или потерянная операция выглядела как
   // вечно идущая.
@@ -146,27 +147,29 @@ export default function AdminBackupPage() {
   const logRef = useRef<HTMLDivElement>(null);
   const polls = useRef<Record<string, ReturnType<typeof setInterval>>>({});
 
-  async function fetchFiles() {
-    setFilesLoading(true);
-    try {
-      const res = await fetch('/api/admin/backup?action=list');
-      const data = await res.json();
-      setFiles(data.files || []);
-    } catch (e) {
-      console.error('fetch files failed', e);
-    } finally {
-      setFilesLoading(false);
-    }
+  function fetchFiles(signal?: AbortSignal) {
+    return fetch('/api/admin/backup?action=list', { signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        const data = await res.json();
+        if (!signal?.aborted) setFiles(data.files ?? []);
+      })
+      .catch((error) => {
+        if (!signal?.aborted) console.error('fetch files failed', error);
+      })
+      .finally(() => {
+        if (!signal?.aborted) setFilesLoading(false);
+      });
   }
 
   // Журнал живёт на сервере (в памяти процесса), поэтому после перезагрузки
   // вкладки его можно вернуть — иначе идущая прямо сейчас операция пропадала
   // из интерфейса вместе с обновлением страницы.
-  async function fetchOperations() {
-    try {
-      const res = await fetch('/api/admin/backup?action=operations');
+  const fetchOperations = useEffectEvent((signal: AbortSignal) => {
+    return fetch('/api/admin/backup?action=operations', { signal }).then(async (res) => {
       if (!res.ok) return;
       const data = await res.json();
+      if (signal.aborted) return;
       const list: BackupOperation[] = (data.operations ?? [])
         .filter((op: { action?: string }) => op.action && op.action in OP_TITLE_KEY)
         .map((op: { id: string; action: OpType; status: OpStatus; logs?: string[]; startedAt: number; completedAt?: number; file?: string }) => ({
@@ -189,16 +192,19 @@ export default function AdminBackupPage() {
           pollOperation(op.id, op.type);
         }
       }
-    } catch {
-      // журнал — не критичная часть страницы
-    }
-  }
+    }).catch(() => {
+      // The backup file list remains available if operation history is offline.
+    });
+  });
 
   useEffect(() => {
-    fetchFiles();
-    fetchOperations();
+    const controller = new AbortController();
+    const activePolls = polls.current;
+    void fetchFiles(controller.signal);
+    void fetchOperations(controller.signal);
     return () => {
-      Object.values(polls.current).forEach(clearInterval);
+      controller.abort();
+      Object.values(activePolls).forEach(clearInterval);
     };
   }, []);
 
@@ -255,8 +261,12 @@ export default function AdminBackupPage() {
           : op,
       ));
 
-      if (status === 'success' || status === 'error') {
+      if (status === 'success' || status === 'error' || status === 'canceled') {
         stop();
+        if (status === 'canceled') {
+          setProgress(null);
+          return;
+        }
         if (status === 'success') {
           fetchFiles();
           // Экспорт закончился — сразу кладём дамп на диск пользователя.
@@ -296,7 +306,7 @@ export default function AdminBackupPage() {
 
         pollOperation(data.operationId, type);
       } else {
-        setProgress({ text: `${t('admin.backup.error')}: ${data.error || t('admin.backup.unknown')}`, state: 'error' });
+        setProgress({ text: `${t('admin.backup.error')}: ${adminError(locale, data.error, t('admin.backup.unknown'))}`, state: 'error' });
         setBusy(false);
       }
     } catch (e) {
@@ -318,7 +328,7 @@ export default function AdminBackupPage() {
       if (res.ok) {
         fetchFiles();
       } else {
-        alert(`${t('admin.backup.errorClearAll')}: ${data.error}`);
+        alert(`${t('admin.backup.errorClearAll')}: ${adminError(locale, data.error, t('admin.backup.unknown'))}`);
       }
     } catch (e) {
       alert(`${t('admin.backup.errorClearAll')}: ${(e as Error).message}`);
@@ -337,7 +347,7 @@ export default function AdminBackupPage() {
         if (selectedFile === name) setSelectedFile(null);
         fetchFiles();
       } else {
-        alert(`${t('admin.backup.errorDelete')}: ${data.error}`);
+        alert(`${t('admin.backup.errorDelete')}: ${adminError(locale, data.error, t('admin.backup.unknown'))}`);
       }
     } catch (e) {
       alert(`${t('admin.backup.errorDelete')}: ${(e as Error).message}`);
@@ -356,7 +366,7 @@ export default function AdminBackupPage() {
       if (res.ok) {
         setOperations([]);
       } else {
-        alert(`${t('admin.backup.errorClearLogs')}: ${data.error}`);
+        alert(`${t('admin.backup.errorClearLogs')}: ${adminError(locale, data.error, t('admin.backup.unknown'))}`);
       }
     } catch (e) {
       alert(`${t('admin.backup.errorClearLogs')}: ${(e as Error).message}`);
@@ -376,7 +386,7 @@ export default function AdminBackupPage() {
         if (fileInputRef.current) fileInputRef.current.value = '';
         fetchFiles();
       } else {
-        alert(`${t('admin.backup.errorUpload')}: ${data.error}`);
+        alert(`${t('admin.backup.errorUpload')}: ${adminError(locale, data.error, t('admin.backup.unknown'))}`);
       }
     } catch (e) {
       alert(`${t('admin.backup.errorUpload')}: ${(e as Error).message}`);
@@ -393,7 +403,11 @@ export default function AdminBackupPage() {
       : status === 'canceled' ? 'bg-muted/20 text-muted'
       : 'bg-surface-2 text-muted';
     return (
-      <span className={clsx('text-xs px-2 py-1 rounded-full', cls)}>{status}</span>
+      <span className={clsx('text-xs px-2 py-1 rounded-full', cls)}>
+        {locale === 'ru'
+          ? { running: 'Выполняется', pending: 'В очереди', success: 'Готово', error: 'Ошибка', canceled: 'Отменено' }[status]
+          : status}
+      </span>
     );
   }
 
@@ -406,7 +420,7 @@ export default function AdminBackupPage() {
           <p className='mt-1 text-sm text-muted'>{t('admin.backup.subtitle')}</p>
         </div>
         <button
-          onClick={fetchFiles}
+          onClick={() => { setFilesLoading(true); void fetchFiles(); }}
           disabled={filesLoading}
           className='inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-surface-2 hover:bg-surface-3 transition-colors text-sm'
         >
@@ -605,7 +619,7 @@ export default function AdminBackupPage() {
                         <div className='min-w-0'>
                           <div className='text-sm font-medium truncate'>{f.name}</div>
                           <div className='text-xs text-muted'>
-                            {formatFileSize(f.size)} · {formatDateTime(f.modified)}
+                            {formatFileSize(f.size)} · {formatDateTime(f.modified, locale)}
                           </div>
                         </div>
                       </div>
@@ -672,7 +686,7 @@ export default function AdminBackupPage() {
                           <Icon size={16} className='shrink-0' />
                           <span className='text-sm font-medium truncate'>{t(OP_TITLE_KEY[op.type])}</span>
                           <span className='text-xs text-muted shrink-0'>
-                            {formatDateTime(op.startedAt)}
+                            {formatDateTime(op.startedAt, locale)}
                           </span>
                         </div>
                         <div className='flex items-center gap-2 shrink-0'>

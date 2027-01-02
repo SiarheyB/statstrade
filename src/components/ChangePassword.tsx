@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { KeyRound, Check } from "lucide-react";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 import PasswordInput from "@/components/PasswordInput";
 import { isValidPassword, MIN_PASSWORD_LENGTH } from "@/lib/password";
 
 export default function ChangePassword() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [hasPassword, setHasPassword] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState("");
@@ -55,7 +56,7 @@ export default function ChangePassword() {
       });
       const d = await res.json();
       if (!res.ok) {
-        setError(d.error ?? t("settings.saveError"));
+        setError(apiMessage(d.error ?? t("settings.saveError"), locale));
         return;
       }
       setHasPassword(true);

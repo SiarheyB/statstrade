@@ -6,6 +6,7 @@ import { isAdminSession } from "@/lib/admin";
 import { getFeatureConfig } from "@/lib/featureConfig";
 import RecommendationsPage from "../page";
 
+vi.mock("@/lib/i18n/server", () => ({ getLocale: async () => "ru" }));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn(() => {
     throw new Error("REDIRECT");

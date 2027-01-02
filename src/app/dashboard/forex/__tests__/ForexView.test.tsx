@@ -5,13 +5,10 @@ import ForexView from '@/app/dashboard/forex/ForexView';
 import { computePlotLayout } from '@/lib/candlestickChart';
 import { pickOption } from '@/test/selectHelpers';
 
-// Stable references: ForexView feeds `t` into several useCallback/useEffect
-// dependency arrays (loadVolumeProfile/loadImbalance/loadDivergence) — a
-// mock that returns a fresh `t` closure on every call invalidates those
-// callbacks every render, retriggering their effects in an infinite loop.
+const language = vi.hoisted(() => ({ locale: 'ru' }));
 const stableT = (k: string) => k;
 vi.mock('@/lib/i18n/provider', () => ({
-  useI18n: () => ({ t: stableT, timezone: 'auto', locale: 'ru' }),
+  useI18n: () => ({ t: stableT, timezone: 'auto', locale: language.locale }),
 }));
 
 vi.mock('@/components/ThemeProvider', () => ({
@@ -115,6 +112,7 @@ describe('ForexView', () => {
   });
 
   afterEach(() => {
+    language.locale = 'ru';
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -272,6 +270,32 @@ describe('ForexView', () => {
     await act(async () => { fireEvent.wheel(canvas, { deltaY: 100, clientX: 120, clientY: 100 }); });
     const request = fetchMock.mock.calls.find(([url]) => url.startsWith('/api/forex/history?'));
     expect(request?.[0]).toContain(`before=${first}`);
+  });
+
+  it('aborts stale candles and panels when the user changes timeframe', async () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (init?.signal && (url.includes('range=1h') || url.includes('period=1h'))) signals.push(init.signal);
+      return routerFetch(url);
+    }));
+    await renderPage();
+    expect(signals).toHaveLength(4);
+    await pickOption('1h', '4h');
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it('explains a failed candle request in English and recovers on refresh', async () => {
+    language.locale = 'en';
+    let failed = true;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.startsWith('/api/forex?') && failed) return Promise.resolve({ ok: false, status: 503 });
+      return routerFetch(url);
+    }));
+    await renderPage();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load candles');
+    failed = false;
+    await act(async () => fireEvent.click(screen.getByLabelText('Refresh candles')));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
   it('symbol/range selector changes trigger refetch', async () => {

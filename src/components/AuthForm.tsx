@@ -8,12 +8,25 @@ import GoogleSignInButton from "@/components/GoogleSignInButton";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 import PasswordInput from "@/components/PasswordInput";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import { MIN_PASSWORD_LENGTH, isValidPassword } from "@/lib/password";
 
+// Разрешаем только внутренние разделы кабинета. URL нормализует путь до проверки.
+export function loginDestination(search: string): string {
+  const next = new URLSearchParams(search).get("next");
+  if (next?.startsWith("/") && !next.startsWith("//") && !next.includes("\\") && !/[\r\n\t]/.test(next)) {
+    const url = new URL(next, window.location.origin);
+    if (url.origin === window.location.origin && /^\/(dashboard|admin)(\/|$)/.test(url.pathname)) {
+      return url.pathname + url.search + url.hash;
+    }
+  }
+  return "/dashboard";
+}
+
 export default function AuthForm({ mode }: { mode: "login" | "register" }) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -27,6 +40,13 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
 
   const isRegister = mode === "register";
   const turnstileOn = !!process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+
+  function showError(data: { error?: string; details?: { code?: string } }) {
+    const code = data.details?.code;
+    if (code === "INVALID_CREDENTIALS") return setError(t("auth.invalidCredentials"));
+    if (code === "EMAIL_TAKEN") return setError(t("auth.emailTaken"));
+    setError(apiMessage(data.error ?? t("auth.networkError"), locale));
+  }
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -44,7 +64,7 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? "Error");
+        showError(data);
         return;
       }
       // 2FA: switch to the code-entry step instead of navigating.
@@ -52,7 +72,7 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
         setTwoFactor(true);
         return;
       }
-      router.push("/dashboard");
+      router.push(isRegister ? "/dashboard" : loginDestination(window.location.search));
       router.refresh();
     } catch {
       setError(t("auth.networkError"));
@@ -72,14 +92,14 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? "Error");
+        showError(data);
         return;
       }
       if (data.twoFactorRequired) {
         setTwoFactor(true);
         return;
       }
-      router.push("/dashboard");
+      router.push(isRegister ? "/dashboard" : loginDestination(window.location.search));
       router.refresh();
     } catch {
       setError(t("auth.networkError"));
@@ -100,10 +120,10 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? "Error");
+        showError(data);
         return;
       }
-      router.push("/dashboard");
+      router.push(isRegister ? "/dashboard" : loginDestination(window.location.search));
       router.refresh();
     } catch {
       setError(t("auth.networkError"));

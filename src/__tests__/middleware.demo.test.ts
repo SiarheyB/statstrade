@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { NextRequest } from "next/server";
 import { SignJWT } from "jose";
-import { middleware as handle } from "@/middleware";
+import { proxy as handle } from "@/proxy";
 import { NextFetchEvent } from "next/dist/server/web/spec-extension/fetch-event";
 
 function middleware(request: NextRequest) {
@@ -34,6 +34,24 @@ function request(path: string, method: string, jwt: string): NextRequest {
 
 const demoClaims = { userId: "demo-1", email: "demo@tradestats.local", demo: true, v: 0 };
 const userClaims = { userId: "u-1", email: "user@example.com", demo: false, v: 0 };
+
+it("issues a distinct script nonce for every document and forwards it to Next", async () => {
+  const policies = new Set<string>();
+  for (let i = 0; i < 2; i++) {
+    const req = new NextRequest("https://example.com/", { headers: { "x-nonce": "ignored" } });
+    const res = await middleware(req);
+    const policy = res.headers.get("content-security-policy")!;
+    const nonce = res.headers.get("x-middleware-request-x-nonce")!;
+    expect(nonce).toBeTruthy();
+    expect(nonce).not.toBe("ignored");
+    const scripts = policy.split("; ").find(line => line.startsWith("script-src"));
+    expect(scripts).toContain("'nonce-" + nonce + "'");
+    expect(scripts).not.toContain("'unsafe-inline'");
+    expect(res.headers.get("x-middleware-request-content-security-policy")).toBe(policy);
+    policies.add(policy);
+  }
+  expect(policies.size).toBe(2);
+});
 
 describe("Продление сессии", () => {
   beforeAll(() => { process.env.JWT_SECRET = SECRET; });

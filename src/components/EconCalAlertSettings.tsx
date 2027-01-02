@@ -10,11 +10,11 @@ import {
   ALERT_IMPACTS,
   DEFAULT_ALERT_SETTINGS,
   LEAD_OPTIONS,
-  loadAlertSettings,
   saveAlertSettings,
   type AlertImpact,
   type EconAlertSettings,
 } from "@/lib/econcalAlerts";
+import { useAlertSettings } from "@/lib/useAlertSettings";
 import { syncEconcalPrefs } from "@/lib/push/client";
 
 const IMPACT_DOT: Record<AlertImpact, string> = {
@@ -26,35 +26,21 @@ const IMPACT_DOT: Record<AlertImpact, string> = {
 type Permission = "default" | "granted" | "denied" | "unsupported";
 
 export default function EconCalAlertSettings() {
-  // До первого эффекта показываем дефолты: localStorage на сервере не прочесть,
-  // а разметка должна совпасть с серверной (см. I18nProvider — тот же приём).
-  const [settings, setSettings] = useState<EconAlertSettings>(DEFAULT_ALERT_SETTINGS);
-  const [ready, setReady] = useState(false);
-  const [permission, setPermission] = useState<Permission>("default");
+  const stored = useAlertSettings();
+  const ready = stored !== null;
+  const settings = stored ?? DEFAULT_ALERT_SETTINGS;
+  const [requested, setPermission] = useState<Permission | null>(null);
+  const permission = requested ?? (!ready ? "default" :
+    typeof Notification === "undefined" ? "unsupported" : Notification.permission);
   const { t } = useI18n();
 
+  // Синхронизация после гидратации и при изменениях в любой вкладке.
   useEffect(() => {
-    const loaded = loadAlertSettings();
-    setSettings(loaded);
-    setReady(true);
-    // Копию настроек серверу отдаём и на входе, а не только при правках: на
-    // новом устройстве человек подписывается на push из другой карточки и
-    // сюда может вообще не заходить — без этого напоминания при закрытой
-    // вкладке молчали бы до первой правки настроек.
-    syncEconcalPrefs(loaded);
-    setPermission(
-      typeof Notification === "undefined" ? "unsupported" : (Notification.permission as Permission),
-    );
-  }, []);
+    if (stored) syncEconcalPrefs(stored);
+  }, [stored]);
 
   const update = (patch: Partial<EconAlertSettings>) => {
-    const next = { ...settings, ...patch };
-    setSettings(next);
-    saveAlertSettings(next);
-    // localStorage остаётся главным хранилищем; серверу уходит копия — иначе
-    // крон, рассылающий push при закрытой вкладке, не знал бы, кому и за
-    // сколько минут напоминать (см. lib/econcalPushRunner.ts).
-    syncEconcalPrefs(next);
+    saveAlertSettings({ ...settings, ...patch });
   };
 
   // Списки-переключатели: последний выбранный пункт не снимаем — пустой список

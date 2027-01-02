@@ -1,5 +1,6 @@
 "use client";
 
+import { adminError } from "@/components/admin/adminLabels";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/lib/i18n/provider";
@@ -7,7 +8,7 @@ import { useI18n } from "@/lib/i18n/provider";
 // Загрузка новой сборки советника. Прежняя заменяется автоматически.
 export default function AdvisorUpload({ currentLabel, uploaded }: { currentLabel: string; uploaded: boolean }) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const fileRef = useRef<HTMLInputElement>(null);
   const [label, setLabel] = useState("");
   const [fileName, setFileName] = useState("");
@@ -20,7 +21,7 @@ export default function AdvisorUpload({ currentLabel, uploaded }: { currentLabel
     try {
       const res = await fetch("/api/admin/advisor/file", init);
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || t("admin.advisor.upload.failed"));
+      if (!res.ok) throw new Error(adminError(locale, j.error, t("admin.advisor.upload.failed")));
       setMsg({ text: okText, error: false });
       setLabel("");
       if (fileRef.current) fileRef.current.value = "";

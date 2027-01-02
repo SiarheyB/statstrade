@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { getAuthUser, unauthorized, serverError } from "@/lib/api";
-import { fillMissingMfe, pendingMfeCount } from "@/lib/analytics/mfe";
+import { fillMissingMfe } from "@/lib/analytics/mfe";
 
 // Агрегат Exit efficiency (MFE/MAE) — ИЗ СОХРАНЁННЫХ КОЛОНОК Trade.
 //
@@ -22,6 +22,7 @@ export const maxDuration = 30;
 const DRAIN_LIMIT = 15;
 
 type AggRow = {
+  isDemo: boolean;
   analyzed: number;
   avg_mfe: number | null;
   avg_mae: number | null;
@@ -29,7 +30,7 @@ type AggRow = {
   left_on_table: number;
 };
 
-export async function GET() {
+export async function GET(request?: Request) {
   const user = await getAuthUser();
   if (!user) return unauthorized();
 
@@ -38,7 +39,8 @@ export async function GET() {
       where: { userId: user.userId },
       select: { id: true },
     });
-    const ids = accounts.map((a) => a.id);
+    const selected = request && new URL(request.url).searchParams.get("accountId");
+    const ids = accounts.map(a => a.id).filter(id => !selected || selected === "all" || id === selected);
     if (ids.length === 0) {
       return NextResponse.json({
         analyzed: 0, skipped: 0, pending: 0,
@@ -52,30 +54,37 @@ export async function GET() {
     const bestMove = Prisma.sql`(CASE WHEN "side" = 'long' THEN "bestPrice" - "entryPrice" ELSE "entryPrice" - "bestPrice" END)`;
     const realMove = Prisma.sql`(CASE WHEN "side" = 'long' THEN "exitPrice" - "entryPrice" ELSE "entryPrice" - "exitPrice" END)`;
 
-    const [agg, worst, skipped, pending] = await Promise.all([
-      prisma.$queryRaw<AggRow[]>`
-        SELECT COUNT(*)::int AS analyzed,
+    // Keep simulated results out of live statistics, including when every
+    // real position is still pending. Show a simulation only for a demo-only set.
+    const agg = await prisma.$queryRaw<AggRow[]>`
+        SELECT "isDemo", COUNT("mfeAt")::int AS analyzed,
                AVG("mfePct")::float8 AS avg_mfe,
                AVG("maePct")::float8 AS avg_mae,
                AVG("capturedPct")::float8 AS avg_captured,
                COALESCE(SUM(GREATEST(0, ${bestMove} - ${realMove}) * "qty"), 0)::float8 AS left_on_table
         FROM "Trade"
-        WHERE "accountId" IN (${inIds}) AND "mfeAt" IS NOT NULL
-      `,
+        WHERE "accountId" IN (${inIds})
+        GROUP BY "isDemo" ORDER BY "isDemo" ASC
+      `;
+    const simulated = agg[0]?.isDemo === true;
+    const scope = { accountId: { in: ids }, isDemo: simulated };
+    const [worst, skipped, pending] = await Promise.all([
       prisma.trade.findMany({
-        where: { accountId: { in: ids }, mfeAt: { not: null } },
+        where: { ...scope, mfeAt: { not: null } },
         orderBy: { capturedPct: "asc" },
         take: 5,
         select: { id: true, symbol: true, capturedPct: true },
       }),
       // Сделки, по которым данных так и не нашлось (делистнутая пара, биржа не
       // отдаёт историю так глубоко) — счётчик попыток исчерпан.
-      prisma.trade.count({ where: { accountId: { in: ids }, mfeAt: null, mfeAttempts: { gte: 3 } } }),
-      prisma.trade.count({ where: { accountId: { in: ids }, mfeAt: null, mfeAttempts: { lt: 3 } } }),
+      prisma.trade.count({ where: { ...scope, mfeAt: null, mfeAttempts: { gte: 3 } } }),
+      prisma.trade.count({ where: { ...scope, mfeAt: null, mfeAttempts: { lt: 3 } } }),
     ]);
 
     const a = agg[0];
     const payload = {
+      simulated,
+      excludesDemo: agg.length > 1,
       analyzed: a?.analyzed ?? 0,
       skipped,
       pending,
@@ -91,8 +100,11 @@ export async function GET() {
     };
 
     // Догружаем очередь фоном: ответ не ждёт биржу.
-    if (pending > 0 && (await pendingMfeCount()) > 0) {
-      void fillMissingMfe({ limit: DRAIN_LIMIT }).catch(() => {});
+    if (pending > 0) {
+      void fillMissingMfe({ limit: DRAIN_LIMIT, accountIds: ids })
+        .then(({ reasons }) => { if (reasons) console.info("[mfe] skipped", reasons); })
+        .catch(err => console.error("[mfe] background update failed", err));
+
     }
 
     return NextResponse.json(payload);

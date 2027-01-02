@@ -19,7 +19,7 @@
 
 const GATEWAY_ERRORS = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
 
-export default {
+const offlineWorker = {
   async fetch(request) {
     const wantsHtml = (request.headers.get("accept") || "").includes("text/html");
     try {
@@ -36,6 +36,7 @@ export default {
     }
   },
 };
+export default offlineWorker;
 
 function offline() {
   return new Response(OFFLINE_HTML, {

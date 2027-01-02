@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Save, Check, ShieldAlert, ArrowRight, AlertTriangle } from "lucide-react";
 import { fmtUsd } from "@/lib/format";
+import { accountLabel as displayAccount } from "@/lib/annotations";
 import { useI18n } from "@/lib/i18n/provider";
 import {
   defaultRiskProfile,
@@ -19,7 +20,7 @@ import RiskHistory from "@/components/RiskHistory";
 type Account = { id: string; label: string; exchange: string; source: string; balance: number | null };
 
 export default function RiskManager() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [def, setDef] = useState<RiskProfileData>(defaultRiskProfile());
   const [overrides, setOverrides] = useState<Record<string, RiskProfileData>>({});
@@ -158,7 +159,7 @@ export default function RiskManager() {
         <div key={a.id} className="card p-4">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <div className="font-medium">{a.label}</div>
+              <div className="font-medium">{displayAccount(a.label, locale)}</div>
               <div className="text-xs text-faint">
                 {a.balance != null ? `${t("risk.balance")}: ${fmtUsd(a.balance)}` : t("risk.noBalance")}
               </div>

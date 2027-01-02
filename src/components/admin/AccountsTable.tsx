@@ -1,5 +1,6 @@
 "use client";
 
+import { adminLabel, adminError } from "@/components/admin/adminLabels";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw, RotateCcw, AlertTriangle, ChevronRight } from "lucide-react";
@@ -72,7 +73,7 @@ export default function AccountsTable({ rows }: { rows: Row[] }) {
         body: JSON.stringify({ id, action }),
       });
       const json = await res.json();
-      if (!res.ok) alert(json.error ?? t("admin.accounts.error"));
+      if (!res.ok) alert(adminError(locale, json.error, t("admin.accounts.error")));
       else router.refresh();
     } finally {
       setBusy(null);
@@ -133,10 +134,10 @@ export default function AccountsTable({ rows }: { rows: Row[] }) {
                       </span>
                     </td>
                     <td className="px-3 py-2.5 text-faint">
-                      {[...new Set(accs.map((a) => a.source))].join(", ")}
+                      {[...new Set(accs.map((a) => adminLabel(locale, a.source)))].join(", ")}
                     </td>
                     <td className="px-3 py-2.5">
-                      <span className={clsx("capitalize", STATUS_STYLE[status] ?? "text-muted")}>{status}</span>
+                      <span className={clsx("capitalize", STATUS_STYLE[status] ?? "text-muted")}>{adminLabel(locale, status)}</span>
                       {errors > 0 && (
                         <span className="ml-1.5 text-[11px] text-loss/80">
                           <AlertTriangle size={11} className="inline -mt-0.5" /> {errors}
@@ -172,12 +173,12 @@ export default function AccountsTable({ rows }: { rows: Row[] }) {
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <span className="font-medium">{r.exchange}</span>
                           <span className="text-faint"> · {r.label}</span>
-                          <span className="block text-[11px] text-faint">{r.marketType}</span>
+                          <span className="block text-[11px] text-faint">{adminLabel(locale, r.marketType)}</span>
                         </td>
-                        <td className="px-3 py-2.5 text-muted">{r.source}</td>
+                        <td className="px-3 py-2.5 text-muted">{adminLabel(locale, r.source)}</td>
                         <td className="px-3 py-2.5">
                           <span className={clsx("capitalize", STATUS_STYLE[r.syncStatus] ?? "text-muted")}>
-                            {r.syncStatus}
+                            {adminLabel(locale, r.syncStatus)}
                           </span>
                           {r.syncError && (
                             <span

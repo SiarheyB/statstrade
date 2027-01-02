@@ -1,11 +1,12 @@
+import { Suspense, use } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { SUPPORTED_EXCHANGES } from "@/lib/exchanges";
+import { SUPPORTED_EXCHANGES } from "@/lib/exchangeIds";
 import { getEnabledExchangeMetas } from "@/lib/exchangeToggle";
 import { TOTAL_METRICS } from "@/lib/analytics/metric-defs";
 import { getServerT, getLocale, getTimezone } from "@/lib/i18n/server";
-import { getLandingData } from "@/lib/landing";
+import { getLandingData, type LandingData } from "@/lib/landing";
 import LocaleMenu from "@/components/LocaleMenu";
 import ThemeToggle from "@/components/ThemeToggle";
 import LandingCalendar from "@/components/landing/LandingCalendar";
@@ -25,27 +26,23 @@ export default async function Home() {
   if (session) redirect("/dashboard");
 
   const [{ t }, locale, timezone] = await Promise.all([getServerT(), getLocale(), getTimezone()]);
-  // Независимые источники грузим одновременно.
-  const [landing, exchangeNames] = await Promise.all([
-    getLandingData(locale).catch(() => null),
-    getEnabledExchangeMetas()
-      .then((metas) => metas.map((m) => m.name))
-      .catch(() => Object.values(SUPPORTED_EXCHANGES).map((m) => m.name)),
-  ]);
+  // Отправляем навигацию и формы, пока биржи и новостные ленты отвечают.
+  // Обе секции используют один запрос, в том числе при холодном кэше.
+  const data = getLandingData(locale).catch(() => null);
+  const exchangeNames = await getEnabledExchangeMetas()
+    .then((metas) => metas.map((m) => m.name))
+    .catch(() => Object.values(SUPPORTED_EXCHANGES).map((m) => m.name));
 
   return (
     <div className="flex flex-col min-h-screen">
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-border glass-panel">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-1 px-2 sm:gap-2 lg:px-6 py-4 border-b border-border glass-panel">
         <div className="flex items-center gap-2 font-semibold text-base sm:text-lg">
           <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
             <BarChart3 size={18} />
           </span>
-          TradeStats
+          <span className="sr-only min-[460px]:not-sr-only sm:max-lg:sr-only">TradeStats</span>
         </div>
-        {/* nowrap: на 375px шапка иначе переполняется и «Начать» уезжает за
-            край экрана. Всё, что не помещается, прячется до sm — вход есть на
-            самой странице регистрации, а демо — кнопкой в hero. */}
-        <nav className="flex flex-nowrap items-center gap-2 sm:gap-3 text-sm whitespace-nowrap">
+        <nav className="flex min-w-0 flex-wrap items-center justify-end gap-1 lg:gap-3 text-sm whitespace-nowrap">
           <Link href="/news" className="hidden sm:block px-2 py-1.5 text-muted hover:text-fg transition">
             {t("landing.nav.news")}
           </Link>
@@ -70,7 +67,7 @@ export default async function Home() {
           </Link>
           <Link
             href="/register"
-            className="px-3 sm:px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition"
+            className="px-2 sm:px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition"
           >
             {t("landing.start")}
           </Link>
@@ -78,11 +75,11 @@ export default async function Home() {
       </header>
 
       <main className="flex-1">
-        {landing && (landing.majors?.length ?? 0) > 0 && (
-          <div className="pt-8">
-            <LandingMajors coins={landing.majors} t={t} />
-          </div>
-        )}
+        <Suspense fallback={<div className="h-[200px] pt-8" aria-hidden="true">
+          <div className="card mx-auto h-full max-w-5xl animate-pulse motion-reduce:animate-none" />
+        </div>}>
+          <PriceStrip data={data} locale={locale} t={t} />
+        </Suspense>
 
         <section className="max-w-4xl mx-auto px-6 pt-16 pb-12 text-center">
           <h1 className="text-4xl sm:text-5xl font-bold tracking-tight">
@@ -121,42 +118,9 @@ export default async function Home() {
           <p className="mt-4 text-xs text-faint">{t("landing.demoHint")}</p>
         </section>
 
-        {landing && (
-          <>
-            <section className="max-w-6xl mx-auto px-6 pt-4">
-              <LandingNews items={landing.news} locale={locale} timezone={timezone} t={t} />
-            </section>
-            <section className="max-w-6xl mx-auto px-6 pt-6 pb-2 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-              <LandingCalendar
-                events={landing.events}
-                locale={locale}
-                timezone={timezone}
-                now={landing.generatedAt}
-                t={t}
-              />
-              <LandingSignal
-                signal={landing.signal}
-                locale={locale}
-                timezone={timezone}
-                t={t}
-              />
-            </section>
-          </>
-        )}
-
-        <LandingFeatures
-          metricsCount={TOTAL_METRICS}
-          symbolsScanned={landing?.stats.symbols ?? 0}
-          setupsFound={landing?.stats.setups ?? 0}
-          exchanges={exchangeNames}
-          t={t}
-        />
-
-
-        {/* Цена — последним блоком: человек только что прочитал, что сервис
-            умеет, и первый вопрос у него именно про деньги. */}
-        <LandingPricing t={t} exchangeCount={exchangeNames.length} />
-
+        <Suspense fallback={null}>
+          <MarketDetails data={data} t={t} timezone={timezone} locale={locale} exchangeNames={exchangeNames} />
+        </Suspense>
       </main>
 
       <footer className="border-t border-border px-6 py-5 text-center text-xs text-faint">
@@ -164,5 +128,66 @@ export default async function Home() {
         TradeStats · {t("common.footerTagline")}
       </footer>
     </div>
+  );
+}
+
+type MarketProps = {
+  data: Promise<LandingData | null>;
+  t: Awaited<ReturnType<typeof getServerT>>["t"];
+};
+
+function PriceStrip({ data, t, locale }: MarketProps & { locale: string }) {
+  const landing = use(data);
+  if (!landing?.majors?.length) return null;
+  return (
+    <div className="pt-8">
+      <LandingMajors locale={locale} coins={landing.majors} t={t} />
+    </div>
+  );
+}
+
+function MarketDetails({ data, t, locale, timezone, exchangeNames }: MarketProps & {
+  locale: Awaited<ReturnType<typeof getLocale>>;
+  timezone: Awaited<ReturnType<typeof getTimezone>>;
+  exchangeNames: string[];
+}) {
+  const landing = use(data);
+  return (
+    <>
+      {landing && (
+        <>
+          <section className="max-w-6xl mx-auto px-6 pt-4">
+            <LandingNews items={landing.news} locale={locale} timezone={timezone} t={t} />
+          </section>
+          <section className="max-w-6xl mx-auto px-6 pt-6 pb-2 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+            <LandingCalendar
+              events={landing.events}
+              locale={locale}
+              timezone={timezone}
+              now={landing.generatedAt}
+              t={t}
+            />
+            <LandingSignal
+              signal={landing.signal}
+              locale={locale}
+              timezone={timezone}
+              t={t}
+            />
+          </section>
+        </>
+      )}
+
+      <LandingFeatures
+        metricsCount={TOTAL_METRICS}
+        symbolsScanned={landing?.stats.symbols ?? 0}
+        setupsFound={landing?.stats.setups ?? 0}
+        exchanges={exchangeNames}
+        t={t}
+      />
+
+      {/* Цена — последним блоком: человек только что прочитал, что сервис
+          умеет, и первый вопрос у него именно про деньги. */}
+      <LandingPricing t={t} exchangeCount={exchangeNames.length} />
+    </>
   );
 }

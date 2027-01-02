@@ -16,6 +16,8 @@ type FeatureValue = { enabled: boolean; maxTrades: number; concurrency: number }
 // кнопке сам ходил за свечами к бирже — до maxTrades HTTP-запросов, десятки
 // секунд, и результат нигде не сохранялся.
 type Summary = {
+  simulated?: boolean;
+  excludesDemo?: boolean;
   analyzed: number;
   skipped: number;
   pending: number;
@@ -28,19 +30,23 @@ type Summary = {
 
 export function ExitEfficiencyCard({
   scope: scopeAccounts,
+  accountId = "all",
   accounts,
 }: {
   // Пары (счёт, биржа) из выборки — считает сервер. Раньше сюда приходил весь
   // массив сделок, из которого брались ровно эти две колонки.
+  accountId?: string;
   scope: ScopeAccount[];
   accounts: AccountSummary[];
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [feature, setFeature] = useState<FeatureValue | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const url = "/api/exit-efficiency" + (accountId === "all" ? "" : "?accountId=" + encodeURIComponent(accountId));
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const scope = useMemo(() => scopeLabel(scopeAccounts, accounts), [scopeAccounts, accounts]);
+  const scope = useMemo(() => scopeLabel(scopeAccounts, accounts, locale), [scopeAccounts, accounts, locale]);
 
   useEffect(() => {
     let alive = true;
@@ -61,24 +67,29 @@ export function ExitEfficiencyCard({
   useEffect(() => {
     if (!feature?.enabled) return;
     let alive = true;
-    fetch("/api/exit-efficiency")
+    fetch(url)
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (alive && j) setSummary(j);
+        if (alive && !j) setFailed(true);
       })
-      .catch(() => {});
+      .catch(() => { if (alive) setFailed(true); });
     return () => {
       alive = false;
     };
-  }, [feature?.enabled]);
+  }, [feature?.enabled, url]);
 
   if (!feature || !feature.enabled || scopeAccounts.length === 0) return null;
 
   async function run() {
     setBusy(true);
     try {
-      const res = await fetch("/api/exit-efficiency");
-      if (res.ok) setSummary(await res.json());
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Exit analysis unavailable");
+      setSummary(await res.json());
+      setFailed(false);
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -89,7 +100,7 @@ export function ExitEfficiencyCard({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h3 className="font-medium text-sm flex items-center gap-1.5">
           <TrendingUp size={15} className="text-accent" />
-          <Term desc={t("an.exitEfficiencyHint")}>{t("an.exitEfficiency")}</Term>
+          <Term desc={t(summary?.simulated ? "an.simulated" : "an.exitEfficiencyHint")}>{t("an.exitEfficiency")}</Term>
         </h3>
         <button
           onClick={run}
@@ -100,16 +111,18 @@ export function ExitEfficiencyCard({
           {busy ? t("common.loading") : t("an.exitEfficiencyRun")}
         </button>
       </div>
-      <p className="text-xs text-faint mt-1">
-        {t("an.exitEfficiencyIntro", { max: feature.maxTrades })}
+      <p className="text-xs text-muted mt-1">
+        {t(summary?.simulated ? "an.simulated" : "an.exitEfficiencyIntro")}
       </p>
-      <p className="text-xs text-faint mt-1">{t("an.exitEfficiencyCryptoOnly")}</p>
-      {scope && (
-        <p className="text-xs text-faint mt-1">
+      {!summary?.simulated && <p className="text-xs text-muted mt-1">{t("an.exitEfficiencyCryptoOnly")}</p>}
+      {summary?.excludesDemo && <p className="text-xs text-muted mt-1">{t("an.excludesDemo")}</p>}
+      {scope && !summary?.excludesDemo && (
+        <p className="text-xs text-muted mt-1">
           <Term desc={t("an.scopeHint")}>{t("an.scopeLabel")}</Term>: {scope}
         </p>
       )}
 
+      {failed && <p role="alert" className="text-loss text-sm">{t("common.error")}</p>}
       {summary && (
         <div className="mt-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -126,16 +139,17 @@ export function ExitEfficiencyCard({
               tone="loss"
             />
           </div>
-          <p className="mt-3 text-xs text-faint">
-            {t("an.exitEfficiencyAnalyzed", { n: summary.analyzed, skipped: summary.skipped })}
+          <p className="mt-3 text-xs text-muted">
+            {t(summary.simulated ? "an.simulatedCount" : "an.exitEfficiencyAnalyzed", { n: summary.analyzed, skipped: summary.skipped })}
           </p>
-          <p className="mt-1 text-xs text-faint">{t("an.exitEfficiencySkippedHint")}</p>
+          {summary.avgCapturedPct < 0 && <p className="mt-1 text-xs text-muted">{t("an.negativeCapture")}</p>}
+          {summary.skipped > 0 && <p className="mt-1 text-xs text-muted">{t("an.exitEfficiencySkippedHint")}</p>}
           {summary.pending > 0 && (
-            <p className="mt-1 text-xs text-faint">{t("an.exitEfficiencyPending", { n: summary.pending })}</p>
+            <p className="mt-1 text-xs text-muted">{t("an.exitEfficiencyPending", { n: summary.pending })}</p>
           )}
           {summary.worst.length > 0 && (
             <div className="mt-3 space-y-1">
-              <div className="text-xs text-faint">
+              <div className="text-xs text-muted">
                 <Term desc={t("an.exitEfficiencyWorstHint")}>{t("an.exitEfficiencyWorst")}</Term>
               </div>
               {summary.worst.map(({ id, symbol, capturedPct }) => (
@@ -155,7 +169,7 @@ export function ExitEfficiencyCard({
 function Stat({ label, value, tone }: { label: React.ReactNode; value: string; tone: "profit" | "loss" }) {
   return (
     <div>
-      <div className="text-xs text-faint">{label}</div>
+      <div className="text-xs text-muted">{label}</div>
       <div className={`text-lg font-semibold tabular-nums ${tone === "profit" ? "text-profit" : "text-loss"}`}>
         {value}
       </div>

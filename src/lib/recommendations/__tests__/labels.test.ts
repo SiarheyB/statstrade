@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { directionLabel, levelTypeLabel, signalLabel } from "../labels";
+import { directionLabel, levelTypeLabel, signalLabel, rejectReasonLabel, REJECT_REASON_LABELS, LEVEL_TYPE_LABELS, SIGNAL_LABELS, BIAS_2B_SIGNAL_LABELS } from "../labels";
 
 describe("levelTypeLabel", () => {
   it("translates known level types", () => {
@@ -29,4 +29,16 @@ describe("signalLabel", () => {
   it("falls back to the raw key for unknown signals", () => {
     expect(signalLabel("some_new_signal")).toBe("some_new_signal");
   });
+});
+
+it("provides English wording for all known level, signal and rejection keys", () => {
+  for (const [key, russian] of Object.entries(LEVEL_TYPE_LABELS)) {
+    const english = levelTypeLabel(key, true);
+    expect(english).not.toBe(russian);
+    if (key !== "gap") expect(english).not.toBe(key);
+  }
+  for (const key of Object.keys({ ...SIGNAL_LABELS, ...BIAS_2B_SIGNAL_LABELS })) expect(signalLabel(key, true)).not.toBe(key);
+  for (const key of Object.keys(REJECT_REASON_LABELS)) expect(rejectReasonLabel(key, true)).not.toBe(key);
+  expect(rejectReasonLabel("blocked_path")).toBe("на пути есть другие уровни");
+  expect(rejectReasonLabel("some_new_reason", true)).toBe("some_new_reason");
 });

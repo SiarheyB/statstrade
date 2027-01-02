@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { Upload, Trash2, ImageIcon, Loader2 } from "lucide-react";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import { buildTradeImageName } from "@/lib/tradeImageName";
 import { MAX_IMAGE_BYTES, ALLOWED_IMAGE_LABEL } from "@/lib/imageValidation";
@@ -41,7 +42,7 @@ export default function TradeImageCell({
   onDeleted: () => void;
   onPreview: (url: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +65,7 @@ export default function TradeImageCell({
       const res = await fetch("/api/trade-images", { method: "POST", body: form });
       const d = await res.json();
       if (!res.ok) {
-        setError(d.error ?? t("trades.image.uploadError"));
+        setError(apiMessage(d.error ?? t("trades.image.uploadError"), locale));
         return;
       }
       onUploaded(d.imageUrl, d.imageProvider, d.imagePublicUrl ?? null);

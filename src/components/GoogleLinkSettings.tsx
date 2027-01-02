@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import GoogleSignInButton from "@/components/GoogleSignInButton";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 
 export default function GoogleLinkSettings() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [linked, setLinked] = useState<boolean | null>(null);
   const [hasPassword, setHasPassword] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -39,7 +40,7 @@ export default function GoogleLinkSettings() {
       });
       const d = await res.json();
       if (!res.ok) {
-        setError(d.error ?? t("settings.saveError"));
+        setError(apiMessage(d.error ?? t("settings.saveError"), locale));
         return;
       }
       setLinked(true);
@@ -55,7 +56,7 @@ export default function GoogleLinkSettings() {
       const res = await fetch("/api/auth/google/link", { method: "DELETE" });
       const d = await res.json();
       if (!res.ok) {
-        setError(d.error ?? t("settings.saveError"));
+        setError(apiMessage(d.error ?? t("settings.saveError"), locale));
         return;
       }
       setLinked(false);

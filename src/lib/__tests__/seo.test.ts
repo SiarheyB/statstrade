@@ -10,7 +10,7 @@ describe("jsonForScriptTag", () => {
   // JSON.stringify не экранирует "<" и ">", а разметка вставляется в страницу
   // через dangerouslySetInnerHTML внутрь <script type="application/ld+json">.
   // Значит любое значение с "</script>" закрывает тег, и дальше начинается
-  // исполняемый код. CSP это не ловит: в script-src стоит 'unsafe-inline'.
+  // исполняемый код.
   it("закрывающий тег внутри значения не разрывает <script>", () => {
     const out = jsonForScriptTag({ url: 'a"}</script><script>alert(1)</script>' });
     expect(out).not.toContain("</script>");

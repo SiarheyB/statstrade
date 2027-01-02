@@ -7,7 +7,7 @@ vi.mock("@/lib/i18n/provider", () => ({
 }));
 
 vi.mock("next/image", () => ({
-  default: (props: Record<string, unknown>) => <img alt={props.alt as string} src={props.src as string} />,
+  default: (props: { alt: string }) => <span role="img" aria-label={props.alt} />,
 }));
 
 function mockFetchSequence(responses: Array<{ ok: boolean; json: unknown }>) {

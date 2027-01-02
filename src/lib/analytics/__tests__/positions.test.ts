@@ -227,4 +227,16 @@ describe("Positions Reconstruction", () => {
     });
   });
 
+  it("separates generated fills from exchange fills by reserved trade ID", () => {
+    const fill = {
+      accountId: "test", exchange: "binance", market: "spot", symbol: "ETH/USDT",
+      base: "ETH", quote: "USDT", price: 100, amount: 1, fee: 0, feeCurrency: null,
+    };
+    const position = (tradeId: string) => reconstructTrades([
+      { ...fill, tradeId, side: "buy", timestamp: new Date(1000) },
+      { ...fill, tradeId: "live-exit", side: "sell", timestamp: new Date(2000) },
+    ])[0];
+    expect(position("demo-123").isDemo).toBe(true);
+    expect(position("123").isDemo).toBeFalsy();
   });
+});

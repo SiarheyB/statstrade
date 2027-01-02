@@ -6,7 +6,7 @@ import UsersTable from "@/components/admin/UsersTable";
 export const dynamic = "force-dynamic";
 
 export default async function AdminUsersPage() {
-  const { t } = await getServerT();
+  const { t, locale } = await getServerT();
   const users = await prisma.user.findMany({
     orderBy: { createdAt: "desc" },
     select: {
@@ -26,7 +26,7 @@ export default async function AdminUsersPage() {
   const rows = users.map((u) => ({
     id: u.id,
     email: u.email,
-    name: u.name,
+    name: locale === "en" && u.email === "demo@tradestats.local" && u.name === "Демо" ? "Demo" : u.name,
     createdAt: u.createdAt.toISOString(),
   // Серверный компонент: Date.now() выполняется на сервере при каждом запросе,
   // никакой гидратации тут нет — правило React Compiler бьёт мимо.

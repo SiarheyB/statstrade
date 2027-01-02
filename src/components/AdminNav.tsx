@@ -67,7 +67,7 @@ const POLL_MS = 30_000;
 
 export default function AdminNav({ email }: { email: string }) {
   const pathname = usePathname();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { collapsed, toggle } = useSidebar();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -120,7 +120,7 @@ export default function AdminNav({ email }: { email: string }) {
             <button
               onClick={toggle}
               className="p-1.5 text-muted hover:text-fg transition"
-              aria-label="expand sidebar"
+              aria-label={locale === "ru" ? "Развернуть боковую панель" : "expand sidebar"}
             >
               <PanelLeftOpen size={18} />
             </button>
@@ -137,7 +137,7 @@ export default function AdminNav({ email }: { email: string }) {
             <button
               onClick={toggle}
               className="p-1.5 text-muted hover:text-fg transition shrink-0"
-              aria-label="collapse sidebar"
+              aria-label={locale === "ru" ? "Свернуть боковую панель" : "collapse sidebar"}
             >
               <PanelLeftClose size={16} />
             </button>
@@ -153,6 +153,7 @@ export default function AdminNav({ email }: { email: string }) {
               <div key={item.key}>
                 <button
                   type="button"
+                  aria-expanded={isGroupOpen(item.key)}
                   onClick={() => toggleGroup(item.key)}
                   className={clsx("flex w-full items-center py-2 rounded-lg text-sm text-muted hover:text-fg hover:bg-surface-2 transition", collapsed ? "px-1.5 gap-0" : "px-3 gap-3")}
                   title={collapsed ? t(item.key) : undefined}
@@ -254,7 +255,7 @@ export default function AdminNav({ email }: { email: string }) {
         <button
           onClick={() => setMobileOpen(true)}
           className="p-1.5 -ml-1.5 text-muted hover:text-fg"
-          aria-label="menu"
+          aria-label={locale === "ru" ? "Меню" : "menu"}
         >
           <Menu size={20} />
         </button>
@@ -280,7 +281,7 @@ export default function AdminNav({ email }: { email: string }) {
             <button
               onClick={() => setMobileOpen(false)}
               className="absolute top-4 right-3 z-10 text-faint hover:text-fg"
-              aria-label="close menu"
+              aria-label={locale === "ru" ? "Закрыть меню" : "close menu"}
             >
               <X size={18} />
             </button>

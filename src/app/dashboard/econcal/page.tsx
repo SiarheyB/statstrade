@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardLoad } from "../useDashboardLoad";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import { CalendarClock, ChevronLeft, ChevronRight, RefreshCw, HelpCircle, Clock } from "lucide-react";
@@ -33,6 +35,11 @@ const IMPACT_DOT: Record<string, string> = {
 // Categories are derived in code (lib/econcal.ts categoryFor) and stored in
 // English. The stored value stays the filter value; here we only localize the
 // label shown in the dropdown.
+const COUNTRY_RU: Record<string, string> = {
+  USD: "США", EUR: "Еврозона", GBP: "Великобритания", JPY: "Япония",
+  CHF: "Швейцария", AUD: "Австралия", CAD: "Канада", NZD: "Новая Зеландия", CNY: "Китай",
+};
+
 const CATEGORY_RU: Record<string, string> = {
   Employment: "Занятость",
   Inflation: "Инфляция",
@@ -59,8 +66,6 @@ export default function EconCalPage() {
   const [events, setEvents] = useState<Ev[]>([]);
   const [currencies, setCurrencies] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [curFilter, setCurFilter] = useState<Set<string>>(new Set());
   const [impFilter, setImpFilter] = useState<Set<string>>(new Set());
   const [category, setCategory] = useState("all");
@@ -90,34 +95,18 @@ export default function EconCalPage() {
     return { from, to };
   }, [weekOffset, timezone]);
 
-  const load = useCallback(
-    async (force = false) => {
-      if (force) setRefreshing(true);
-      else setLoading(true);
-      try {
-        const p = new URLSearchParams({
-          from: range.from.toISOString(),
-          to: range.to.toISOString(),
-        });
-        if (force) p.set("refresh", "1");
-        const res = await fetch(`/api/econcal?${p}`);
-        if (res.ok) {
-          const d = await res.json();
-          setEvents(d.events ?? []);
-          setCurrencies(d.currencies ?? []);
-          setCategories(d.categories ?? []);
-        }
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [range],
-  );
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const request = useCallback(async (signal: AbortSignal, force: boolean) => {
+    const p = new URLSearchParams({ from: range.from.toISOString(), to: range.to.toISOString() });
+    if (force) p.set("refresh", "1");
+    const res = await fetch(`/api/econcal?${p}`, { signal });
+    if (!res.ok) throw Error();
+    const d = await res.json();
+    if (signal.aborted) return;
+    setEvents(d.events ?? []);
+    setCurrencies(d.currencies ?? []);
+    setCategories(d.categories ?? []);
+  }, [range]);
+  const { loading, refreshing, failed, reload } = useDashboardLoad(request);
 
   const toggle = (set: Set<string>, v: string, setter: (s: Set<string>) => void) => {
     const next = new Set(set);
@@ -208,14 +197,14 @@ export default function EconCalPage() {
   const weekLabel = `${range.from.toLocaleDateString(loc, { day: "numeric", month: "long", ...(tzName ? { timeZone: tzName } : {}) })} – ${new Date(range.to.getTime() - 1).toLocaleDateString(loc, { day: "numeric", month: "long", ...(tzName ? { timeZone: tzName } : {}) })}`;
 
   return (
-    <div className="px-6 py-5 max-w-4xl mx-auto">
-      <div className="flex items-center justify-between gap-3">
+    <div className="px-2 sm:px-6 py-5 max-w-4xl mx-auto">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold flex items-center gap-2">
           <CalendarClock size={20} className="text-accent" />
           {t("econcal.title")}
         </h1>
         <button
-          onClick={() => load(true)}
+          onClick={() => reload(true)}
           disabled={refreshing}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg input-base text-sm hover:border-border-strong disabled:opacity-50"
         >
@@ -229,7 +218,7 @@ export default function EconCalPage() {
           ни у бесплатного фида нет данных дальше недели, в которой сейчас
           находимся (см. комментарий у weekOffset). Назад — сколько угодно,
           насколько хватает накопленной истории. */}
-      <div className="inline-flex items-center gap-1.5 mt-2 mb-4 text-sm">
+      <div className="inline-flex max-w-full items-center gap-1.5 mt-2 mb-4 text-sm">
         <button
           onClick={() => setWeekOffset((w) => w - 1)}
           className="input-base py-1 px-1.5 hover:border-border-strong"
@@ -237,7 +226,7 @@ export default function EconCalPage() {
         >
           <ChevronLeft size={15} />
         </button>
-        <span className="font-medium tabular-nums min-w-[13rem] text-center">{weekLabel}</span>
+        <span className="font-medium tabular-nums min-w-0 sm:min-w-[13rem] text-center">{weekLabel}</span>
         <button
           onClick={() => setWeekOffset((w) => Math.min(0, w + 1))}
           disabled={weekOffset >= 0}
@@ -283,7 +272,7 @@ export default function EconCalPage() {
           текущей недели, на прошлой единственный осмысленный вид — «неделя
           целиком» (переключатель скрыт, см. эффект у weekOffset выше). */}
       {weekOffset === 0 && (
-      <div className="flex items-center gap-1 mb-3">
+      <div className="flex flex-wrap items-center gap-1 mb-3">
         {(["today", "tomorrow", "week"] as const).map((s) => (
           <button
             key={s}
@@ -341,7 +330,9 @@ export default function EconCalPage() {
         </div>
       </div>
 
-      {loading ? (
+      {failed ? (
+        <div role="alert" className="text-sm text-loss">{t("common.error")}</div>
+      ) : loading ? (
         <div className="text-sm text-faint">{t("common.loading")}</div>
       ) : days.length === 0 ? (
         <div className="card p-10 text-center text-muted">{t("econcal.empty")}</div>
@@ -367,9 +358,9 @@ export default function EconCalPage() {
                     )}
                   >
                     <span className="text-faint tabular-nums w-12 shrink-0">{fmtTime(e.time)}</span>
-                    <span className="shrink-0" title={e.country}>{flag(e.currency)}</span>
+                    <span className="shrink-0" title={locale === "ru" ? COUNTRY_RU[e.currency] ?? e.country : e.country}>{flag(e.currency)}</span>
                     <span className="text-xs text-faint w-9 shrink-0">{e.currency}</span>
-                    <span className={clsx("h-2 w-2 rounded-full shrink-0", IMPACT_DOT[e.impact])} title={e.impact} />
+                    <span className={clsx("h-2 w-2 rounded-full shrink-0", IMPACT_DOT[e.impact])} title={e.impact === "holiday" ? (locale === "ru" ? "Выходной" : "Holiday") : t(`econcal.impact.${e.impact}`)} />
                     <EventTitle title={e.title} locale={locale} />
 
                     {isNext ? (

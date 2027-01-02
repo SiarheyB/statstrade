@@ -49,7 +49,9 @@ describe("POST /api/analytics/beacon", () => {
 
   it("накрутку счётчика режет лимит запросов", async () => {
     rate.mockReturnValue({ ok: false, retryAfterSec: 30 });
-    expect((await POST(post({ path: "/" }))).status).toBe(429);
+    const response = await POST(post({ path: "/" }));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("30");
     expect(recordHit).not.toHaveBeenCalled();
   });
 

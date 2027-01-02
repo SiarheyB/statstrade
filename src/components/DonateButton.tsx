@@ -12,7 +12,7 @@ type Wallet = { id: string; network: string; coin: string; address: string; qr: 
 // Кнопка «Донат» в меню + модалка со списком кошельков (сеть, адрес, QR).
 // Список грузится лениво при открытии — обычно юзер её не открывает никогда.
 export default function DonateButton({ onOpen, collapsed }: { onOpen?: () => void; collapsed?: boolean }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const [wallets, setWallets] = useState<Wallet[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -63,7 +63,7 @@ export default function DonateButton({ onOpen, collapsed }: { onOpen?: () => voi
             <button
               onClick={() => setOpen(false)}
               className="absolute top-4 right-4 text-faint hover:text-fg"
-              aria-label="close"
+              aria-label={locale === "ru" ? "Закрыть" : "close"}
             >
               <X size={18} />
             </button>

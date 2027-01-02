@@ -252,7 +252,7 @@ export function DepthChart({
             )}
             {g.one > g.heat && (
               <div className={s.caption} style={{ top: g.heat + 2 }} title={l.map}>
-                Imbalance Heatmap <span className={s.muted}>0.1–8%</span>
+                {l.map} <span className={s.muted}>0.1–8%</span>
                 <span className={s.scale} />
                 <span className={s.wide}>±50%</span>
               </div>

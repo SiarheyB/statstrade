@@ -1,5 +1,7 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/provider";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, BellRing, Check, Loader2 } from "lucide-react";
 import clsx from "clsx";
@@ -48,6 +50,7 @@ export default function LevelAlertBell({
   /** Родитель держит список подписок — сообщаем ему об изменении. */
   onChange: (next: LevelAlert | null) => void;
 }) {
+  const en = useI18n().locale === "en";
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [push, setPush] = useState<PushState | null>(null);
@@ -108,6 +111,8 @@ export default function LevelAlertBell({
         } else {
           setSaveError(true);
         }
+      } catch {
+        setSaveError(true);
       } finally {
         setBusy(false);
       }
@@ -126,7 +131,11 @@ export default function LevelAlertBell({
       if (res.ok) {
         onChange(null);
         setOpen(false);
+      } else {
+        setSaveError(true);
       }
+    } catch {
+      setSaveError(true);
     } finally {
       setBusy(false);
     }
@@ -139,7 +148,7 @@ export default function LevelAlertBell({
     <div ref={boxRef} className="relative shrink-0">
       <button
         type="button"
-        aria-label={on ? "Уведомление включено" : "Сообщить, когда цена подойдёт к уровню"}
+        aria-label={on ? (en ? "Alert enabled" : "Уведомление включено") : (en ? "Notify me when price approaches the level" : "Сообщить, когда цена подойдёт к уровню")}
         aria-pressed={on}
         onClick={(e) => {
           // Карточка целиком — кнопка «раскрыть график»; без этого клик по
@@ -168,15 +177,14 @@ export default function LevelAlertBell({
           // текст читался вперемешку с тем, что под ней.
           className="absolute right-0 top-9 z-30 w-72 rounded-xl border border-border-strong bg-surface p-3 shadow-2xl"
         >
-          <div className="text-xs font-medium">Сообщить о подходе к уровню</div>
+          <div className="text-xs font-medium">{en ? "Alert me when price approaches the level" : "Сообщить о подходе к уровню"}</div>
           <p className="mt-1 text-[11px] leading-relaxed text-faint">
-            Уведомление придёт один раз, когда цена окажется ближе {threshold}×ATR к уровню{" "}
-            {formatPrice(levelPrice, levelPrice)} — это примерно ±
-            {formatPrice(zone, levelPrice)} по цене. Когда цена уйдёт от уровня далеко,
-            уведомление зарядится снова.
+            {en ? "Receive one alert when price comes within" : "Уведомление придёт один раз, когда цена окажется ближе"} {threshold}{en ? "×ATR of the level" : "×ATR к уровню"}{" "}
+            {formatPrice(levelPrice, levelPrice)} {en ? "— about ±" : "— это примерно ±"}
+            {formatPrice(zone, levelPrice)} {en ? "in price. Alerts expire when recommendations are recalculated." : "по цене. При следующем пересчёте рекомендаций подписка закончится."}
           </p>
 
-          <div className="mt-2.5 text-[11px] font-medium text-muted">Насколько близко</div>
+          <div className="mt-2.5 text-[11px] font-medium text-muted">{en ? "Distance to level" : "Насколько близко"}</div>
           <div className="mt-1.5 flex flex-wrap gap-1">
             {THRESHOLD_STEPS.map((step) => (
               <button
@@ -201,27 +209,22 @@ export default function LevelAlertBell({
               на телефон/при закрытой вкладке. */}
           {push === "denied" && (
             <p className="mt-2.5 text-[11px] leading-relaxed text-faint">
-              Push запрещён в браузере — разрешите его в настройках сайта (значок слева от
-              адреса), чтобы уведомление приходило и при закрытой вкладке. Без него сработавший
-              уровень всё равно появится в колокольчике вверху страницы.
+              {en ? "Push notifications are blocked. Allow them in your browser’s site settings for alerts when this tab is closed. Alerts will still appear under the bell at the top of the page." : "Push запрещён в браузере — разрешите его в настройках сайта (значок слева от адреса), чтобы уведомление приходило и при закрытой вкладке. Без него сработавший уровень всё равно появится в колокольчике вверху страницы."}
             </p>
           )}
           {push === "unsupported" && (
             <p className="mt-2.5 text-[11px] leading-relaxed text-faint">
-              Этот браузер не умеет push-уведомлений (на iPhone — только для сайта, добавленного
-              на главный экран). Сработавший уровень всё равно появится в колокольчике вверху
-              страницы.
+              {en ? "This browser does not support push notifications. On iPhone, add the site to your Home Screen first. Alerts will still appear under the bell at the top of the page." : "Этот браузер не умеет push-уведомлений (на iPhone — только для сайта, добавленного на главный экран). Сработавший уровень всё равно появится в колокольчике вверху страницы."}
             </p>
           )}
           {push === "unconfigured" && (
             <p className="mt-2.5 text-[11px] leading-relaxed text-faint">
-              Push не настроен на сервере. Сработавший уровень всё равно появится в колокольчике
-              вверху страницы.
+              {en ? "Push notifications are not configured on the server. Alerts will still appear under the bell at the top of the page." : "Push не настроен на сервере. Сработавший уровень всё равно появится в колокольчике вверху страницы."}
             </p>
           )}
           {saveError && (
             <p className="mt-2.5 text-[11px] leading-relaxed text-loss">
-              Не получилось сохранить подписку — попробуйте ещё раз.
+              {en ? "Could not update your alert. Try again." : "Не получилось сохранить подписку — попробуйте ещё раз."}
             </p>
           )}
 
@@ -233,7 +236,7 @@ export default function LevelAlertBell({
               className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-40"
             >
               {busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-              {on ? "Сохранить" : "Уведомить"}
+              {on ? (en ? "Save" : "Сохранить") : (en ? "Notify me" : "Уведомить")}
             </button>
             {on && (
               <button
@@ -242,14 +245,14 @@ export default function LevelAlertBell({
                 onClick={remove}
                 className="rounded-lg px-2 py-1.5 text-xs text-muted transition hover:text-loss disabled:opacity-40"
               >
-                Убрать
+                {en ? "Remove" : "Убрать"}
               </button>
             )}
           </div>
 
           {on && alert?.triggeredAt && (
             <p className="mt-2 text-[11px] text-faint">
-              Уже сработало — ждём, пока цена отойдёт от уровня.
+              {en ? "Alert already triggered. It will not repeat." : "Уведомление уже сработало и не повторится."}
             </p>
           )}
         </div>

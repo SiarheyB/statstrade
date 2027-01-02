@@ -51,7 +51,7 @@ describe("export", () => {
 
   describe("downloadCsv", () => {
     it("builds a BOM-prefixed CSV with ; separator and escapes special chars", async () => {
-      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click");
+      const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
       downloadCsv(
         "report.csv",
@@ -81,7 +81,10 @@ describe("export", () => {
   describe("nodeToPng", () => {
     it("captures the node and triggers a download with the filename", async () => {
       const node = document.createElement("div");
+      const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
       await nodeToPng(node, "chart.png");
+      expect(click).toHaveBeenCalledTimes(1);
+      click.mockRestore();
 
       expect(toPng).toHaveBeenCalledWith(node, {
         pixelRatio: 2,

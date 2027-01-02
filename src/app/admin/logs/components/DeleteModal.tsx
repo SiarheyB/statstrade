@@ -1,3 +1,5 @@
+import { useI18n } from "@/lib/i18n/provider";
+
 interface DeleteModalProps {
   open: boolean;
   onClose: () => void;
@@ -18,6 +20,7 @@ export const DeleteModal: React.FC<DeleteModalProps> = ({
   error,
   success,
 }) => {
+  const en = useI18n().locale === "en";
   if (!open && !success) return null;
 
   return (
@@ -50,21 +53,23 @@ export const DeleteModal: React.FC<DeleteModalProps> = ({
                   </svg>
                 </div>
                 <h3 className="mt-4 text-center text-lg font-medium text-fg">
-                  Успешно удалено
+                  {en ? "Deletion complete" : "Успешно удалено"}
                 </h3>
                 <p className="mt-2 text-center text-sm text-muted">
                   {deleteAll
-                    ? `Удалены все записи`
-                    : `Удалено записей: ${deletingIds.length}`}
+                    ? (en ? "All entries deleted" : "Удалены все записи")
+                    : (en ? `Entries deleted: ${deletingIds.length}` : `Удалено записей: ${deletingIds.length}`)}
                 </p>
               </>
             ) : (
               <>
                 <h3 className="text-lg font-medium text-fg">
-                  {deleteAll ? 'Очистка всех логов' : 'Удаление логов'}
+                  {deleteAll ? (en ? 'Clear all logs' : 'Очистка всех логов') : (en ? 'Delete logs' : 'Удаление логов')}
                 </h3>
                 <p className="mt-2 text-sm text-muted">
-                  {deleteAll ? (
+                  {en ? (
+                    <>Delete <strong>{deleteAll ? "all" : deletingIds.length}</strong> log entries? This cannot be undone.</>
+                  ) : deleteAll ? (
                     <>Вы уверены, что хотите удалить <strong>все</strong> записи логов? Это действие нельзя отменить.</>
                   ) : (
                     <>Вы уверены, что хотите удалить <strong>{deletingIds.length}</strong>
@@ -87,7 +92,7 @@ export const DeleteModal: React.FC<DeleteModalProps> = ({
                 onClick={onClose}
                 className="px-4 py-2 text-sm font-medium text-muted bg-surface border border-border rounded-md hover:bg-surface-2"
               >
-                {success ? 'Закрыть' : 'Отмена'}
+                {success ? (en ? 'Close' : 'Закрыть') : (en ? 'Cancel' : 'Отмена')}
               </button>
 
               {!success && (
@@ -96,7 +101,7 @@ export const DeleteModal: React.FC<DeleteModalProps> = ({
                   onClick={onConfirm}
                   className="px-4 py-2 text-sm font-medium text-white bg-loss border border-transparent rounded-md hover:opacity-90"
                 >
-                  {deleteAll ? 'Очистить всё' : 'Удалить'}
+                  {deleteAll ? (en ? 'Clear all' : 'Очистить всё') : (en ? 'Delete' : 'Удалить')}
                 </button>
               )}
             </div>

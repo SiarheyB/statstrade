@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { asUser, asGuest, mockGetAuthUser, mockPrisma } from "@/lib/__tests__/helpers/routeMocks";
 import { GET } from "@/app/api/recommendations/[symbol]/candles/route";
 
@@ -15,7 +15,10 @@ function params(symbol: string) {
 }
 
 describe("GET /api/recommendations/[symbol]/candles", () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
+    // Здесь проверяем историю из БД. Сценарии живого бара проверены отдельно.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
     mockGetAuthUser.mockReset();
     vi.mocked(featureConfig.getFeatureConfig).mockResolvedValue({ enabled: true } as any);
     mockPrisma.obCandle.findMany.mockResolvedValue([
@@ -76,6 +79,7 @@ describe("GET /api/recommendations/[symbol]/candles", () => {
 // устаревает к обеду. Роут дотягивает его с биржи — иначе «сегодня уже
 // пройдено N×ATR» в карточке показывало бы утреннее состояние.
 describe("живой сегодняшний бар", () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     mockGetAuthUser.mockReset();
     asUser();

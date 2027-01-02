@@ -3,8 +3,10 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import '@testing-library/jest-dom';
 import SyncProvider, { useSync } from '@/components/SyncProvider';
 
+let locale: "ru" | "en" = "ru";
 vi.mock('@/lib/i18n/provider', () => ({
   useI18n: () => ({
+    locale,
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key),
   }),
 }));
@@ -300,7 +302,11 @@ describe('SyncProvider — импорт отчёта', () => {
     expect(screen.getByTestId('notice')).toHaveTextContent('acc.mt.importNothing');
   });
 
-  it('surfaces the server error and clears the progress', async () => {
+  it.each([
+    ["en", "No closed trades were found in this file."],
+    ["ru", "В файле не найдено закрытых сделок"],
+  ] as const)("shows the import error in %s and clears progress", async (language, message) => {
+    locale = language;
     render(
       <SyncProvider>
         <ImportConsumer />
@@ -314,7 +320,7 @@ describe('SyncProvider — импорт отчёта', () => {
     act(() => FakeXhr.last!.onload!());
 
     await waitFor(() => expect(screen.getByTestId('phase')).toHaveTextContent('idle'));
-    expect(screen.getByTestId('notice')).toHaveTextContent('В файле не найдено закрытых сделок');
+    expect(screen.getByTestId('notice')).toHaveTextContent(message);
   });
 
   it('ignores a second import for the same account while one is running', async () => {

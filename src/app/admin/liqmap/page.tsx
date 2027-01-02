@@ -8,13 +8,13 @@ export const dynamic = "force-dynamic";
 // хранимых настроек. Единственное, чем управляет админ, — включён ли раздел
 // вообще, поэтому страница — один переключатель.
 export default async function AdminLiqMapPage() {
-  const { t } = await getServerT();
+  const { t, locale } = await getServerT();
   return (
     <div className="p-6 md:p-8 max-w-6xl">
       <h1 className="text-2xl font-semibold tracking-tight">{t("admin.liqmap.title")}</h1>
       <p className="mt-1 text-sm text-muted">{t("admin.liqmap.subtitle")}</p>
       <div className="mt-4">
-        <FeatureAccessToggle featureKey="liqmap" />
+        <FeatureAccessToggle featureKey="liqmap" locale={locale} />
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { useI18n } from "@/lib/i18n/provider";
 import React from 'react';
 
 interface PaginationProps {
@@ -15,6 +16,7 @@ export const Pagination: React.FC<PaginationProps> = ({
   onPageChange,
   onLimitChange,
 }) => {
+  const en = useI18n().locale === "en";
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
   // Generate page numbers array (max 7 pages)
@@ -38,7 +40,7 @@ export const Pagination: React.FC<PaginationProps> = ({
     <div className="flex flex-col sm:flex-row justify-between items-center gap-4 mt-6 border-t border-border pt-4">
       {/* Pages */}
       <div className="flex items-center gap-2">
-        <span className="text-sm text-muted">Страница:</span>
+        <span className="text-sm text-muted">{en ? "Page:" : "Страница:"}</span>
         {getPageNumbers().map((pageNum, index) =>
           typeof pageNum === 'number' ? (
             <button
@@ -62,7 +64,7 @@ export const Pagination: React.FC<PaginationProps> = ({
 
       {/* Limit */}
       <div className="flex items-center gap-2">
-        <span className="text-sm text-muted">На страницу:</span>
+        <span className="text-sm text-muted">{en ? "Per page:" : "На страницу:"}</span>
         <select
           value={limit}
           onChange={(e) => onLimitChange(Number(e.target.value))}
@@ -78,7 +80,7 @@ export const Pagination: React.FC<PaginationProps> = ({
 
       {/* Total */}
       <div className="text-sm text-muted">
-        Всего записей: {total}
+        {en ? "Total entries:" : "Всего записей:"} {total}
       </div>
     </div>
   );

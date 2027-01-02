@@ -14,7 +14,8 @@ type AnnouncementRow = {
 };
 
 export default function AdminAnnouncements() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [failed, setFailed] = useState(false);
   const [announcements, setAnnouncements] = useState<AnnouncementRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
@@ -23,23 +24,27 @@ export default function AdminAnnouncements() {
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const fetchAnnouncements = useCallback(async () => {
-    try {
-      // Fetch all announcements (including inactive) for admin view
-      const res = await fetch("/api/announcements?all=1");
-      if (res.ok) {
+  const fetchAnnouncements = useCallback((signal?: AbortSignal) => {
+    return fetch("/api/announcements?all=1", { signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
         const data = await res.json();
+        if (signal?.aborted) return;
         setAnnouncements(data.announcements);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setLoading(false);
-    }
+        setFailed(false);
+      })
+      .catch(() => {
+        if (!signal?.aborted) setFailed(true);
+      })
+      .finally(() => {
+        if (!signal?.aborted) setLoading(false);
+      });
   }, []);
 
   useEffect(() => {
-    fetchAnnouncements();
+    const controller = new AbortController();
+    void fetchAnnouncements(controller.signal);
+    return () => controller.abort();
   }, [fetchAnnouncements]);
 
   const handleCreate = useCallback(async () => {
@@ -56,9 +61,11 @@ export default function AdminAnnouncements() {
         setBody("");
         setCreateOpen(false);
         await fetchAnnouncements();
+      } else {
+        setFailed(true);
       }
     } catch {
-      // ignore
+      setFailed(true);
     } finally {
       setSaving(false);
     }
@@ -68,10 +75,11 @@ export default function AdminAnnouncements() {
     async (id: string) => {
       setBusyId(id);
       try {
-        await fetch(`/api/admin/announcements/${id}`, { method: "DELETE" });
-        await fetchAnnouncements();
+        const res = await fetch(`/api/admin/announcements/${id}`, { method: "DELETE" });
+        if (res.ok) await fetchAnnouncements();
+        else setFailed(true);
       } catch {
-        // ignore
+        setFailed(true);
       } finally {
         setBusyId(null);
       }
@@ -81,6 +89,7 @@ export default function AdminAnnouncements() {
 
   return (
     <div className="mt-6 space-y-4">
+      {failed && <p role="alert" className="text-sm text-loss">{locale === "en" ? "Could not update announcements." : "Не удалось обновить объявления."}</p>}
       {/* Create button */}
       <button
         onClick={() => setCreateOpen((o) => !o)}
@@ -179,7 +188,7 @@ export default function AdminAnnouncements() {
                     </span>
                   )}
                   <span className="text-[10px] text-faint">
-                    {format(new Date(a.createdAt), "dd.MM.yyyy HH:mm")}
+                    {format(new Date(a.createdAt), locale === "en" ? "MM/dd/yyyy HH:mm" : "dd.MM.yyyy HH:mm")}
                   </span>
                 </div>
                 <p className="text-xs text-muted mt-1 whitespace-pre-wrap line-clamp-3">

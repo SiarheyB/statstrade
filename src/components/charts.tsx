@@ -29,8 +29,8 @@ function compact(n: number): string {
   return n.toFixed(0);
 }
 
-function dateShort(t: number): string {
-  return new Date(t).toLocaleDateString("ru-RU", { day: "2-digit", month: "short" });
+function dateShort(t: number, locale: string): string {
+  return new Date(t).toLocaleDateString(locale, { day: "2-digit", month: "short" });
 }
 
 function TooltipBox({ children }: { children: React.ReactNode }) {
@@ -42,6 +42,7 @@ function TooltipBox({ children }: { children: React.ReactNode }) {
 }
 
 export function EquityChart({ data }: { data: EquityPoint[] }) {
+  const { locale } = useI18n();
   if (data.length === 0) return <Empty />;
   return (
     <div className="min-h-[300px] min-w-[300px] w-full">
@@ -59,7 +60,7 @@ export function EquityChart({ data }: { data: EquityPoint[] }) {
             type="number"
             scale="time"
             domain={["dataMin", "dataMax"]}
-            tickFormatter={dateShort}
+            tickFormatter={(value: number) => dateShort(value, locale)}
             tick={{ fill: AXIS, fontSize: 11 }}
             stroke={GRID}
             minTickGap={40}
@@ -76,7 +77,7 @@ export function EquityChart({ data }: { data: EquityPoint[] }) {
               const p = payload[0].payload as EquityPoint;
               return (
                 <TooltipBox>
-                  <div className="text-muted">{new Date(p.t).toLocaleString("ru-RU")}</div>
+                  <div className="text-muted">{new Date(p.t).toLocaleString(locale)}</div>
                   <div className="font-medium">{fmtUsd(p.equity)}</div>
                 </TooltipBox>
               );
@@ -128,7 +129,7 @@ export function DailyPnlChart({
   data: DailyPoint[];
   metric?: "pnl" | "winRate";
 }) {
-  const { t: tr } = useI18n();
+  const { t: tr, locale } = useI18n();
   if (data.length === 0) return <Empty />;
   const isRisk = metric === "winRate";
   const fmtR = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}R`;
@@ -158,12 +159,12 @@ export function DailyPnlChart({
 
   return (
     <div className="min-w-[300px] w-full h-[300px]">
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height={300}>
         <BarChart data={chartData} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
           <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
           <XAxis
             dataKey="date"
-            tickFormatter={(d: string) => dateShort(new Date(d).getTime())}
+            tickFormatter={(d: string) => dateShort(new Date(d).getTime(), locale)}
             tick={{ fill: AXIS, fontSize: 11 }}
             stroke={GRID}
             minTickGap={30}
@@ -272,7 +273,7 @@ export function BreakdownChart({
   const hasSub = data.some((d) => d.sublabel);
   return (
     <div style={{ height, minHeight: 240 }} className="w-full min-w-[300px]">
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height={Math.max(height, 240)}>
         <BarChart data={data} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
           <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
           <XAxis
@@ -344,6 +345,7 @@ export function BreakdownChart({
 
 // Drawdown-over-time area (always ≤ 0), derived from the equity curve.
 export function DrawdownChart({ data }: { data: EquityPoint[] }) {
+  const { locale } = useI18n();
   if (data.length === 0) return <Empty />;
   // Обычный цикл, а не map: просадка считается от бегущего максимума, а его
   // накопление внутри колбэка — мутация внешней переменной.
@@ -364,7 +366,7 @@ export function DrawdownChart({ data }: { data: EquityPoint[] }) {
             </linearGradient>
           </defs>
           <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
-          <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={dateShort} tick={{ fill: AXIS, fontSize: 11 }} stroke={GRID} minTickGap={40} />
+          <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={(value: number) => dateShort(value, locale)} tick={{ fill: AXIS, fontSize: 11 }} stroke={GRID} minTickGap={40} />
           <YAxis tickFormatter={(v: number) => `${v.toFixed(0)}%`} tick={{ fill: AXIS, fontSize: 11 }} stroke={GRID} width={44} />
           <Tooltip
             content={({ active, payload }) => {
@@ -372,7 +374,7 @@ export function DrawdownChart({ data }: { data: EquityPoint[] }) {
               const p = payload[0].payload as { t: number; dd: number };
               return (
                 <TooltipBox>
-                  <div className="text-muted">{new Date(p.t).toLocaleDateString("ru-RU")}</div>
+                  <div className="text-muted">{new Date(p.t).toLocaleDateString(locale)}</div>
                   <div className="text-loss">{p.dd.toFixed(2)}%</div>
                 </TooltipBox>
               );
@@ -398,7 +400,7 @@ export function Histogram({
     tone === "profit" ? PROFIT : tone === "loss" ? LOSS : ACCENT;
   return (
     <div style={{ height, minHeight: 240 }} className="w-full min-w-[300px]">
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height={Math.max(height, 240)}>
         <BarChart data={data} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
           <CartesianGrid stroke={GRID} strokeDasharray="3 3" vertical={false} />
           <XAxis dataKey="label" tick={{ fill: AXIS, fontSize: 10 }} stroke={GRID} interval={0} angle={data.length > 6 ? -30 : 0} textAnchor={data.length > 6 ? "end" : "middle"} height={data.length > 6 ? 44 : 24} />

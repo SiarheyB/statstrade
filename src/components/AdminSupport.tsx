@@ -1,5 +1,6 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/provider";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Mail } from "lucide-react";
@@ -19,31 +20,38 @@ type Ticket = {
 
 // Инбокс тикетов: открытые сверху. Клик — тред тикета.
 export default function AdminSupport() {
+  const en = useI18n().locale === "en";
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     let alive = true;
     (async () => {
       const res = await fetch("/api/admin/support");
-      if (res.ok && alive) setTickets((await res.json()).tickets ?? []);
+      if (!res.ok) throw new Error(String(res.status));
+      if (alive) setTickets((await res.json()).tickets ?? []);
+    })().catch(() => {
+      if (alive) setLoadFailed(true);
+    }).finally(() => {
       if (alive) setLoading(false);
-    })();
+    });
     return () => {
       alive = false;
     };
   }, []);
 
-  const fmt = (iso: string) => new Date(iso).toLocaleString("ru-RU");
+  const fmt = (iso: string) => new Date(iso).toLocaleString(en ? "en-US" : "ru-RU");
 
-  if (loading) return <div className="mt-6 text-sm text-faint">Загрузка…</div>;
+  if (loadFailed) return <p role="alert" className="mt-6 text-sm text-loss">{en ? "Could not load tickets." : "Не удалось загрузить обращения."}</p>;
+  if (loading) return <div className="mt-6 text-sm text-faint">{en ? "Loading…" : "Загрузка…"}</div>;
 
   return (
     <div className="mt-6">
       {tickets.length === 0 ? (
         <div className="card p-10 text-center text-muted">
           <Mail size={24} className="mx-auto mb-2 text-faint" />
-          Обращений пока нет.
+          {en ? "No tickets yet." : "Обращений пока нет."}
         </div>
       ) : (
         <div className="card divide-y divide-border overflow-hidden">
@@ -60,7 +68,7 @@ export default function AdminSupport() {
                       tk.status === "open" ? "bg-accent-soft text-accent" : "bg-surface-2 text-faint"
                     }`}
                   >
-                    {tk.status === "open" ? "Открыт" : "Закрыт"}
+                    {tk.status === "open" ? (en ? "Open" : "Открыт") : (en ? "Closed" : "Закрыт")}
                   </span>
                   <span className="font-medium truncate">{tk.subject}</span>
                   {tk.unread > 0 && (
@@ -74,7 +82,7 @@ export default function AdminSupport() {
                   {tk.lastMessage != null && (
                     <>
                       {" · "}
-                      {tk.lastAuthorRole === "admin" ? "Вы: " : ""}
+                      {tk.lastAuthorRole === "admin" ? (en ? "You: " : "Вы: ") : ""}
                       {tk.lastMessage}
                     </>
                   )}

@@ -227,9 +227,9 @@ async function upsertEvents(events: NormalizedEvent[]): Promise<number> {
     const batch = unique.slice(i, i + EVENT_UPSERT_BATCH);
     if (batch.length === 0) continue;
     const rows = batch.map(
-      (e) => Prisma.sql`(${crypto.randomUUID()}, ${e.time}, ${e.currency}, ${e.country},
+      (e) => Prisma.sql`(${crypto.randomUUID()}, ${e.time}::timestamptz AT TIME ZONE 'UTC', ${e.currency}, ${e.country},
                          ${e.title}, ${e.impact}, ${e.category}, ${e.forecast},
-                         ${e.previous}, ${e.actual}, NOW(), NOW())`,
+                         ${e.previous}, ${e.actual}, NOW() AT TIME ZONE 'UTC', NOW() AT TIME ZONE 'UTC')`,
     );
     written += await prisma.$executeRaw(
       Prisma.sql`INSERT INTO "EconomicEvent"
@@ -242,7 +242,7 @@ async function upsertEvents(events: NormalizedEvent[]): Promise<number> {
                    "forecast" = EXCLUDED."forecast",
                    "previous" = EXCLUDED."previous",
                    "actual" = EXCLUDED."actual",
-                   "updatedAt" = NOW()`,
+                   "updatedAt" = EXCLUDED."updatedAt"`,
     );
   }
   return written;
@@ -308,7 +308,9 @@ export async function getCalendar(filters: CalendarFilters = {}) {
     orderBy: { updatedAt: "desc" },
     select: { updatedAt: true },
   });
-  const stale = !newest || Date.now() - newest.updatedAt.getTime() > REFRESH_MS;
+  // Также обновляем записи, ранее сохранённые в локальном времени БД.
+  const age = newest ? Date.now() - newest.updatedAt.getTime() : Infinity;
+  const stale = age < -60_000 || age > REFRESH_MS;
   const throttled = Date.now() - lastFetchAttempt < FETCH_THROTTLE_MS;
   let refreshed: RefreshResult[] = [];
 

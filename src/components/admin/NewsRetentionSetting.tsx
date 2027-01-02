@@ -1,5 +1,6 @@
 "use client";
 
+import { adminError } from "@/components/admin/adminLabels";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/lib/i18n/provider";
@@ -8,7 +9,7 @@ import { useI18n } from "@/lib/i18n/provider";
 // карточке «Новости» на /admin/content, а не среди переключателей фич.
 export default function NewsRetentionSetting({ value, max }: { value: number; max: number }) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [draft, setDraft] = useState(String(value));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -34,7 +35,7 @@ export default function NewsRetentionSetting({ value, max }: { value: number; ma
       const json = await res.json();
       if (!res.ok) {
         setError(true);
-        setMsg(json.error ?? t("admin.content.error"));
+        setMsg(adminError(locale, json.error, t("admin.content.error")));
       } else {
         setMsg(t("admin.content.saved"));
         router.refresh();

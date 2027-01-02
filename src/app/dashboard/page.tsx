@@ -1,5 +1,8 @@
 "use client";
 
+import { chartLabels } from "./chartLabels";
+import { useDashboardLoad } from "./useDashboardLoad";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { RefreshCw, Plug, Database, CalendarRange } from "lucide-react";
@@ -18,6 +21,8 @@ import {
 import type { Metrics } from "@/lib/analytics/metrics";
 import { Term } from "@/components/Term";
 import { matchTerm } from "@/lib/glossary";
+import { accountLabel, annotationLabel } from "@/lib/annotations";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import { fmtUsd, fmtPct, fmtRatio, fmtDuration, fmtNum, fmtSymbol } from "@/lib/format";
 
@@ -56,10 +61,9 @@ function rangeFrom(range: string): number | null {
 }
 
 export default function DashboardPage() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [data, setData] = useState<StatsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [accountsBal, setAccountsBal] = useState<{ id: string; capital: number | null }[]>([]);
   const [capitalDraft, setCapitalDraft] = useState("");
   const [filters, setFilters] = useState<Filters>({
@@ -118,36 +122,29 @@ export default function DashboardPage() {
     }).catch(() => {});
   }
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams({
-        accountId: filters.accountId,
-        market: filters.market,
-        symbol: filters.symbol,
-        entryPoint: filters.entryPoint,
-        entryType: filters.entryType,
-        pattern: filters.pattern,
-        mistake: filters.mistake,
-        initialCapital: String(capital),
-      });
-      const fromMs = rangeFrom(filters.range);
-      if (fromMs != null) params.set("from", new Date(fromMs).toISOString());
-      const res = await fetch(`/api/stats?${params}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "Error");
-      setData(json);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
+  const request = useCallback(async (signal: AbortSignal) => {
+    const params = new URLSearchParams({
+      accountId: filters.accountId,
+      market: filters.market,
+      symbol: filters.symbol,
+      entryPoint: filters.entryPoint,
+      entryType: filters.entryType,
+      pattern: filters.pattern,
+      mistake: filters.mistake,
+      initialCapital: String(capital),
+    });
+    const fromMs = rangeFrom(filters.range);
+    if (fromMs != null) params.set("from", new Date(fromMs).toISOString());
+    const res = await fetch(`/api/stats?${params}`, { signal });
+    const json = await res.json();
+    if (signal.aborted) return;
+    setServerError(res.ok ? null : json.error ?? "");
+    if (res.ok) setData(json);
   }, [filters, capital]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { loading, failed, reload } = useDashboardLoad(request);
+  const error = loading || (!failed && serverError === null) ? null
+    : failed ? t("auth.networkError")
+    : serverError ? apiMessage(serverError, locale) : t("common.error");
 
   // Load per-account user-set capital once on mount.
   useEffect(() => {
@@ -176,9 +173,9 @@ export default function DashboardPage() {
     const byId = new Map((data?.accounts ?? []).map((a) => [a.id, a]));
     return (m?.byAccount ?? []).map((b) => {
       const acc = byId.get(b.key);
-      return { ...b, label: acc?.label ?? b.sublabel ?? b.key };
+      return { ...b, label: acc ? accountLabel(acc.label, locale) : b.sublabel ?? b.key };
     });
-  }, [data?.accounts, m?.byAccount]);
+  }, [data?.accounts, m?.byAccount, locale]);
 
   return (
     <div className="px-6 py-5 max-w-7xl mx-auto">
@@ -196,7 +193,7 @@ export default function DashboardPage() {
                 </Term>
               </>
             ) : (
-              t("common.loading")
+              loading ? t("common.loading") : null
             )}
           </p>
         </div>
@@ -223,7 +220,7 @@ export default function DashboardPage() {
             <option value="all">{t("dash.allAccounts")}</option>
             {data?.accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.label} ({a.exchange})
+                {accountLabel(a.label, locale)} ({a.exchange})
               </option>
             ))}
           </Select>
@@ -253,7 +250,7 @@ export default function DashboardPage() {
           >
             <option value="all">{t("dash.allEntryPoints")}</option>
             {data?.entryPointOptions.map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>{annotationLabel(s, locale)}</option>
             ))}
             <option value={UNSET}>{t("common.unset")}</option>
           </Select>
@@ -264,7 +261,7 @@ export default function DashboardPage() {
           >
             <option value="all">{t("dash.allEntryTypes")}</option>
             {data?.entryTypeOptions.map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>{annotationLabel(s, locale)}</option>
             ))}
             <option value={UNSET}>{t("common.unset")}</option>
           </Select>
@@ -275,7 +272,7 @@ export default function DashboardPage() {
           >
             <option value="all">{t("dash.allPatterns")}</option>
             {data?.patternOptions.map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>{annotationLabel(s, locale)}</option>
             ))}
             <option value={UNSET}>{t("common.unset")}</option>
           </Select>
@@ -286,7 +283,7 @@ export default function DashboardPage() {
           >
             <option value="all">{t("dash.allMistakes")}</option>
             {data?.mistakeOptions.map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>{annotationLabel(s, locale)}</option>
             ))}
             <option value={UNSET}>{t("common.unset")}</option>
           </Select>
@@ -313,7 +310,7 @@ export default function DashboardPage() {
             )}
           </div>
           <button
-            onClick={load}
+            onClick={() => reload()}
             className="inline-flex items-center gap-1.5 input-base py-1.5 hover:border-border-strong transition"
             title={t("dash.refresh")}
           >
@@ -328,7 +325,7 @@ export default function DashboardPage() {
         <div className="card p-4 text-sm text-loss border-loss/30 mb-5">{error}</div>
       )}
 
-      {!loading && !hasAccounts && (
+      {!loading && !error && !hasAccounts && (
         <EmptyState
           icon={<Plug size={28} />}
           title={t("dash.empty.connectTitle")}
@@ -338,7 +335,7 @@ export default function DashboardPage() {
         />
       )}
 
-      {!loading && hasAccounts && !hasTrades && (
+      {!loading && !error && hasAccounts && !hasTrades && (
         <EmptyState
           icon={<Database size={28} />}
           title={t("dash.empty.noTradesTitle")}
@@ -358,7 +355,7 @@ export default function DashboardPage() {
               hint={<><Term name="ROI">{t("dash.card.roi")}</Term> {fmtPct(m.roiPct)}</>}
               tone={m.totalNetPnl >= 0 ? "profit" : "loss"}
               change={trend?.netPnl}
-              changeUnit=" pp"
+              changeUnit={locale === "ru" ? " п.п." : " pp"}
               changeHint={t("dash.trend30")}
             />
             <StatCard
@@ -370,7 +367,7 @@ export default function DashboardPage() {
                 </Term>
               }
               change={trend?.winRate}
-              changeUnit=" pp"
+              changeUnit={locale === "ru" ? " п.п." : " pp"}
               changeHint={t("dash.trend30")}
             />
             <StatCard
@@ -400,8 +397,8 @@ export default function DashboardPage() {
               value={fmtRatio(m.sharpe)}
               hint={
                 <>
-                  <Term name="Sortino">Sortino</Term> {fmtRatio(m.sortino)} ·{" "}
-                  <Term name="Calmar">Calmar</Term> {fmtRatio(m.calmar)}
+                  <Term name="Sortino">{locale === "ru" ? "Сортино" : "Sortino"}</Term> {fmtRatio(m.sortino)} ·{" "}
+                  <Term name="Calmar">{locale === "ru" ? "Кальмар" : "Calmar"}</Term> {fmtRatio(m.calmar)}
                 </>
               }
             />
@@ -461,7 +458,7 @@ export default function DashboardPage() {
           <div className="grid gap-5 lg:grid-cols-3">
             <div className="card p-5">
               <SectionTitle
-                title={<><Term name="Long">Long</Term> / <Term name="Short">Short</Term></>}
+                title={<><Term name="Long">{t("dash.long")}</Term> / <Term name="Short">{t("dash.short")}</Term></>}
               />
               <div className="space-y-3">
                 <SidePanel title={t("dash.long")} trades={m.bySide.long.trades} netPnl={m.bySide.long.netPnl} winRate={m.bySide.long.winRate} />
@@ -520,11 +517,11 @@ export default function DashboardPage() {
             <div className="grid gap-5 lg:grid-cols-2">
               <div className="card p-5">
                 <SectionTitle title={t("dash.byEntryPoint", { metric: entryMetricLabel })} />
-                <BreakdownChart data={m.byEntryPoint} metric={entryMetric} />
+                <BreakdownChart data={chartLabels(m.byEntryPoint, "annotation", locale)} metric={entryMetric} />
               </div>
               <div className="card p-5">
                 <SectionTitle title={t("dash.byEntryType", { metric: entryMetricLabel })} />
-                <BreakdownChart data={m.byEntryType} metric={entryMetric} />
+                <BreakdownChart data={chartLabels(m.byEntryType, "annotation", locale)} metric={entryMetric} />
               </div>
             </div>
           </div>
@@ -547,19 +544,19 @@ export default function DashboardPage() {
                 ))}
               </div>
             </div>
-            <BreakdownChart data={m.byPattern} metric={patternMetric} height={260} />
+            <BreakdownChart data={chartLabels(m.byPattern, "annotation", locale)} metric={patternMetric} height={260} />
           </div>
 
           {/* Mistakes analysis */}
           <div className="card p-5">
             <SectionTitle title={t("dash.mistakeAnalysis")} />
-            <BreakdownChart data={m.byMistake} height={260} />
+            <BreakdownChart data={chartLabels(m.byMistake, "annotation", locale)} height={260} />
           </div>
 
           {/* Trading-session breakdown (most relevant for forex) */}
           <div className="card p-5">
             <SectionTitle title={t("dash.bySession")} />
-            <BreakdownChart data={m.bySession} height={240} />
+            <BreakdownChart data={chartLabels(m.bySession, "session", locale)} height={240} />
           </div>
 
           {/* Time breakdown + symbols */}
@@ -582,7 +579,7 @@ export default function DashboardPage() {
                 </div>
               </div>
               <BreakdownChart
-                data={timeTab === "month" ? m.byMonth : timeTab === "dow" ? m.byDayOfWeek : m.byHour}
+                data={chartLabels(timeTab === "month" ? m.byMonth : timeTab === "dow" ? m.byDayOfWeek : m.byHour, timeTab, locale)}
               />
             </div>
             <div className="card p-5">

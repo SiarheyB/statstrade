@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 
 // Live per-account scan progress, mirrored from the chunked sync endpoint.
@@ -32,6 +33,7 @@ type SyncAccount = {
 };
 
 type Ctx = {
+  readOnly: boolean;
   progress: Record<string, SyncProg>;
   /** Импорты отчётов, идущие прямо сейчас, по id аккаунта. */
   importing: Record<string, ImportProg>;
@@ -62,8 +64,8 @@ const isMt = (s: string) => s === "mt4" || s === "mt5";
 // dashboard pages (the loop no longer dies when the accounts page unmounts).
 // Also runs a lightweight client-side scheduler that kicks off due auto-syncs
 // (and resumes interrupted scans) while any dashboard page is open.
-export default function SyncProvider({ children, autoSync = true }: { children: React.ReactNode; autoSync?: boolean }) {
-  const { t } = useI18n();
+export default function SyncProvider({ children, autoSync = true, readOnly = false }: { children: React.ReactNode; autoSync?: boolean; readOnly?: boolean }) {
+  const { t, locale } = useI18n();
   const [progress, setProgress] = useState<Record<string, SyncProg>>({});
   const [importing, setImporting] = useState<Record<string, ImportProg>>({});
   const [syncing, setSyncing] = useState<Record<string, boolean>>({});
@@ -101,7 +103,7 @@ export default function SyncProvider({ children, autoSync = true }: { children: 
           delete next[id];
           return next;
         });
-        if (!res.ok) setNotice(data.error ?? t("settings.saveError"));
+        if (!res.ok) setNotice(apiMessage(data.error ?? t("settings.saveError"), locale));
         else setNotice(t("acc.notice.scanned", { imported: data.imported ?? 0, total: data.total ?? 0 }));
       } catch {
         // Network blip — leave the partial scan to resume on the next tick.
@@ -115,7 +117,7 @@ export default function SyncProvider({ children, autoSync = true }: { children: 
         setCompletedAt(Date.now());
       }
     },
-    [t],
+    [t, locale],
   );
 
   /**
@@ -190,14 +192,14 @@ export default function SyncProvider({ children, autoSync = true }: { children: 
           finish(
             xhr.status >= 200 && xhr.status < 300
               ? importSummary(data)
-              : (data.error ?? t("settings.saveError")),
+              : (apiMessage(data.error ?? t("settings.saveError"), locale)),
           );
         };
         xhr.onerror = () => finish(t("settings.saveError"));
         xhr.onabort = () => finish(null);
         xhr.send(fd);
       }),
-    [importing, t],
+    [importing, t, locale],
   );
 
   const syncAll = useCallback(async () => {
@@ -281,6 +283,7 @@ export default function SyncProvider({ children, autoSync = true }: { children: 
   return (
     <SyncCtx.Provider
       value={{
+        readOnly,
         progress,
         importing,
         importReport,

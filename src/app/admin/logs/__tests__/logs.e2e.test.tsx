@@ -71,3 +71,4 @@ describe('LogsPage', () => {
     expect(await screen.findByText(/File received/)).toBeInTheDocument();
   });
 });
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => ({ locale: "ru" }) }));

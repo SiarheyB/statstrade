@@ -10,6 +10,7 @@ import {
   ChevronDown, Minus, Plus, RotateCcw, SlidersHorizontal,
   ShieldAlert,
 } from "lucide-react";
+import { apiMessage } from "@/lib/i18n/apiMessage";
 import { useI18n } from "@/lib/i18n/provider";
 import { Select } from "@/components/Select";
 import { useTheme } from "@/components/ThemeProvider";
@@ -246,6 +247,9 @@ export default function OrderflowPage() {
   // Свечи уже нарисованы, карта лимиток ещё считается (вторая фаза load).
   const [overlaysLoading, setOverlaysLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  function errorText(message: string | null) {
+    return message ? apiMessage(message, locale) : null;
+  }
   const [minPct, setMinPct] = useState(20);
   const [brightness, setBrightness] = useState(55);
   const [clusters, setClusters] = useState(true);
@@ -1363,9 +1367,9 @@ export default function OrderflowPage() {
         <div className="card p-6 flex items-start gap-3 border-loss/30">
           <ShieldAlert size={24} className="text-loss shrink-0 mt-0.5" />
           <div>
-            <div className="font-medium text-fg">Доступ запрещён</div>
+            <div className="font-medium text-fg">{locale === "ru" ? "Доступ запрещён" : "Access denied"}</div>
             <p className="mt-1 text-sm text-muted">
-              Раздел «Карта ордеров» временно отключён администратором.
+              {apiMessage("Раздел «Карта ордеров» временно отключён администратором.", locale)}
             </p>
           </div>
         </div>
@@ -1412,7 +1416,7 @@ export default function OrderflowPage() {
             access?.volumeProfile && ["of.vpOverlay", "of.hintVpOverlay", showVpOverlay, setShowVpOverlay],
             ["of.absorption", "of.hintAbsorption", showAbsorption, setShowAbsorption],
           ]}/>}
-        {!loadingMarket && error && <div role="alert" className="p-3 text-sm text-loss">{error}</div>}
+        {!loadingMarket && error && <div role="alert" className="p-3 text-sm text-loss">{errorText(error)}</div>}
         <ChartHeader key={hasChart ? marketKey : "empty"} ref={readout}
           symbol={symbol} interval={range} base={base} last={last} onLeave={onLeave}
           icon={market && <span aria-hidden className={styles.coin} data-asset={base}>{base === "ETH" ? "Ξ" : "₿"}</span>}
@@ -1450,7 +1454,7 @@ export default function OrderflowPage() {
                 />
               );
             })()}
-              <DrawingToolbar activeTool={activeTool} onSelectTool={setActiveTool} magnet={magnet} onToggleMagnet={() => setMagnet(v => !v)} showDrawings={showDrawings} onToggleShowDrawings={() => setShowDrawings(v => !v)} locked={drawingsLocked} onToggleLocked={() => setDrawingsLocked(v => !v)} canUndoMove={canUndoMove} onUndoMove={handleUndoMove} />
+              <DrawingToolbar locale={locale} activeTool={activeTool} onSelectTool={setActiveTool} magnet={magnet} onToggleMagnet={() => setMagnet(v => !v)} showDrawings={showDrawings} onToggleShowDrawings={() => setShowDrawings(v => !v)} locked={drawingsLocked} onToggleLocked={() => setDrawingsLocked(v => !v)} canUndoMove={canUndoMove} onUndoMove={handleUndoMove} />
               <div className={styles.plot}>
                 <canvas
                   ref={canvasRef} aria-label={symbol + " · " + exchange + " · " + range}
@@ -1507,10 +1511,10 @@ export default function OrderflowPage() {
             {t("of."+key)}<ChevronDown size={13}/>
           </button>)}
         </div>
-        {openDetail === "volumeProfile" && <VolumeProfile base={base} data={vp.data?.volumeProfile ?? null} loading={vp.loading} error={vp.error}/>}
-        {openDetail === "imbalanceTitle" && <ImbalanceHeatmap data={imbalance.data?.imbalance ?? null} loading={imbalance.loading} error={imbalance.error}/>}
-        {openDetail === "divergenceTitle" && <DivergenceHistory signals={divergenceSignals} loading={divergence.loading} error={divergence.error}/>}
-        {openDetail === "absorptionTitle" && <AbsorptionPanel signals={absorptionSignals} loading={absorption.loading} error={absorption.error}/>}
+        {openDetail === "volumeProfile" && <VolumeProfile base={base} data={vp.data?.volumeProfile ?? null} loading={vp.loading} error={errorText(vp.error)}/>}
+        {openDetail === "imbalanceTitle" && <ImbalanceHeatmap data={imbalance.data?.imbalance ?? null} loading={imbalance.loading} error={errorText(imbalance.error)}/>}
+        {openDetail === "divergenceTitle" && <DivergenceHistory signals={divergenceSignals} loading={divergence.loading} error={errorText(divergence.error)}/>}
+        {openDetail === "absorptionTitle" && <AbsorptionPanel signals={absorptionSignals} loading={absorption.loading} error={errorText(absorption.error)}/>}
         {openDetail === "bigTrades" && (
           <div className="card p-3 mt-3">
             <div className="text-xs font-medium text-muted inline-flex items-center gap-1.5">

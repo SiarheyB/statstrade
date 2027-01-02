@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getSession } from "@/lib/auth";
 import Link from "next/link";
 import { Check, Sparkles, Shield, LineChart, Radar, Link2 } from "lucide-react";
 import PublicShell from "@/components/landing/PublicShell";
@@ -35,7 +36,7 @@ const GROUP_ICON: Record<string, React.ReactNode> = {
  * внизу: число нужно там, где о нём думаешь.
  */
 export default async function PricingPage() {
-  const { t } = await getServerT();
+  const [{ t }, session] = await Promise.all([getServerT(), getSession()]);
   // Сколько бирж поддержано — из общего источника с админ-тумблерами, как на
   // лендинге: включили новую — число выросло само. Если БД недоступна, берём
   // полный статичный список.
@@ -51,7 +52,7 @@ export default async function PricingPage() {
           <p className="mx-auto mt-2 max-w-xl text-sm text-muted">{t("pricing.subtitle")}</p>
         </header>
 
-        <PlanCard t={t} />
+        <PlanCard t={t} signedIn={!!session} />
 
         <section className="card mt-12 overflow-hidden p-0">
           <div className="flex items-baseline justify-between gap-3 border-b border-border px-5 py-3">
@@ -91,7 +92,7 @@ export default async function PricingPage() {
         <p className="mt-3 text-center text-xs text-faint">{t("pricing.limitsNote")}</p>
 
         <Faq t={t} />
-        <FooterCta t={t} />
+        <FooterCta t={t} signedIn={!!session} />
       </div>
     </PublicShell>
   );
@@ -99,7 +100,7 @@ export default async function PricingPage() {
 
 // Карточка тарифа ровно одна — поэтому по центру, а не в ряду: выбирать не из
 // чего, и «сравнительная» вёрстка только сбивала бы с толку.
-function PlanCard({ t }: { t: T }) {
+function PlanCard({ t, signedIn }: CtaProps) {
   return (
     <div className="card relative mx-auto mt-8 max-w-md overflow-hidden p-6 text-center">
       <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-accent/10 to-transparent" />
@@ -115,18 +116,7 @@ function PlanCard({ t }: { t: T }) {
         <p className="mt-1 text-sm text-muted">{t("pricing.planPer")}</p>
 
         <div className="mt-5 flex flex-col gap-2">
-          <Link
-            href="/register"
-            className="rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition hover:bg-accent/90"
-          >
-            {t("pricing.ctaCreate")}
-          </Link>
-          <Link
-            href="/?demo=1"
-            className="rounded-lg border border-border px-4 py-2.5 text-sm text-muted transition hover:border-border-strong hover:text-fg"
-          >
-            {t("pricing.ctaDemo")}
-          </Link>
+          <PricingActions t={t} signedIn={signedIn} />
         </div>
         <p className="mt-3 text-[11px] text-faint">{t("pricing.planNote")}</p>
       </div>
@@ -158,24 +148,30 @@ function Faq({ t }: { t: T }) {
   );
 }
 
-function FooterCta({ t }: { t: T }) {
+function FooterCta({ t, signedIn }: CtaProps) {
   return (
     <div className="card mt-12 p-6 text-center">
       <p className="text-sm text-muted">{t("pricing.footerCta")}</p>
       <div className="mt-4 flex flex-wrap justify-center gap-2">
-        <Link
-          href="/register"
-          className="rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition hover:bg-accent/90"
-        >
-          {t("pricing.ctaCreate")}
-        </Link>
-        <Link
-          href="/?demo=1"
-          className="rounded-lg border border-border px-4 py-2.5 text-sm text-muted transition hover:border-border-strong hover:text-fg"
-        >
-          {t("pricing.ctaDemo")}
-        </Link>
+        <PricingActions t={t} signedIn={signedIn} />
       </div>
     </div>
+  );
+}
+
+type CtaProps = { t: T; signedIn: boolean };
+
+function PricingActions({ t, signedIn }: CtaProps) {
+  const primary = "rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition hover:bg-accent/90";
+  if (signedIn) return <Link href="/dashboard" className={primary}>{t("nav.overview")}</Link>;
+  return (
+    <>
+      <Link href="/register" className={primary}>{t("pricing.ctaCreate")}</Link>
+      <form method="post" action="/api/demo">
+        <button type="submit" className="w-full rounded-lg border border-border px-4 py-2.5 text-sm text-muted transition hover:border-border-strong hover:text-fg">
+          {t("pricing.ctaDemo")}
+        </button>
+      </form>
+    </>
   );
 }

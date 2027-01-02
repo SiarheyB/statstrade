@@ -15,12 +15,11 @@ export default async function DemoBanner() {
         {t("demo.banner")}
       </span>
       <div className="flex items-center gap-2">
-        <a
-          href="/register"
-          className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-accent/90"
-        >
-          {t("landing.ctaCreate")}
-        </a>
+        <form action="/api/demo/exit?register=1" method="post">
+          <button type="submit" className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition hover:bg-accent/90">
+            {t("landing.ctaCreate")}
+          </button>
+        </form>
         <form action="/api/demo/exit" method="post">
           <button
             type="submit"

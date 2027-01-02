@@ -142,3 +142,5 @@ describe('AdminDonate', () => {
     });
   });
 });
+
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => ({ locale: "ru" }) }));

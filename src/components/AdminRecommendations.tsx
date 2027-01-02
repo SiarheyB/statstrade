@@ -1,7 +1,9 @@
 "use client";
 
+import { useI18n } from "@/lib/i18n/provider";
+
 import { startVisiblePolling } from "@/lib/visiblePolling";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCw, TrendingUp, TrendingDown, Clock } from "lucide-react";
 import clsx from "clsx";
 import { rejectReasonLabel } from "@/lib/recommendations/labels";
@@ -63,13 +65,13 @@ type Status = {
   schedule?: Schedule;
 };
 
-function untilLabel(iso: string): string {
+function untilLabel(iso: string, en: boolean): string {
   const ms = Date.parse(iso) - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return "вот-вот";
+  if (!Number.isFinite(ms) || ms <= 0) return en ? "shortly" : "вот-вот";
   const min = Math.round(ms / 60000);
-  if (min < 60) return `через ${min} мин`;
+  if (min < 60) return en ? `in ${min} min` : `через ${min} мин`;
   const h = Math.floor(min / 60);
-  return `через ${h} ч ${min % 60} мин`;
+  return en ? `in ${h} h ${min % 60} min` : `через ${h} ч ${min % 60} мин`;
 }
 
 /**
@@ -84,71 +86,71 @@ function untilLabel(iso: string): string {
  * раскладе пугала красным «Автопересчёт выключен», хотя всё работало.
  */
 function ScheduleCard({ schedule }: { schedule: Schedule }) {
+  const en = useI18n().locale === "en";
   const closeUtc = `${String(schedule.dailyCloseUtcHour).padStart(2, "0")}:00 UTC`;
   const sourceLabel =
-    schedule.lastAutoRunSource === "cron" ? "системный крон хоста" : "встроенный планировщик";
+    schedule.lastAutoRunSource === "cron" ? (en ? "host cron" : "системный крон хоста") : (en ? "built-in scheduler" : "встроенный планировщик");
   return (
     <div className="border-t border-border pt-3 space-y-1">
       <div className="flex items-center gap-2 text-sm">
         <Clock size={14} className={clsx("shrink-0", schedule.autoStale ? "text-loss" : "text-muted")} />
         {schedule.lastAutoRunAt && !schedule.autoStale ? (
           <span>
-            Автопересчёт работает: последний прогон{" "}
-            <span className="font-medium">{agoLabel(schedule.lastAutoRunAt)}</span> ({sourceLabel}),
-            следующий в <span className="font-medium">{fmtTime(schedule.nextRunAt)}</span> по вашему
-            времени
+            {en ? "Automatic recalculation is active. Last run" : "Автопересчёт работает: последний прогон"}{" "}
+            <span className="font-medium">{agoLabel(schedule.lastAutoRunAt, en)}</span> ({sourceLabel}{en ? "), next at" : "), следующий в"} <span className="font-medium">{fmtTime(schedule.nextRunAt)}</span> {en ? "local time" : "по вашему времени"}
           </span>
         ) : schedule.lastAutoRunAt ? (
           <span className="text-loss">
-            Автопересчёт не приходил больше суток (последний раз {agoLabel(schedule.lastAutoRunAt)},{" "}
-            {sourceLabel}) — похоже, отвалился
+            {en ? "No automatic run in over a day (last run" : "Автопересчёт не приходил больше суток (последний раз"} {agoLabel(schedule.lastAutoRunAt, en)},{" "}
+            {sourceLabel}{en ? "). Check the scheduler." : ") — похоже, отвалился"}
           </span>
         ) : (
           <span className="text-loss">
-            Автопересчёт ни разу не запускался — пока только вручную кнопкой выше
+            {en ? "No automatic runs yet. Use the button above to recalculate manually." : "Автопересчёт ни разу не запускался — пока только вручную кнопкой выше"}
           </span>
         )}
       </div>
       {schedule.autoStale ? (
         <p className="text-[11px] text-faint leading-relaxed">
           {schedule.schedulerInProcess
-            ? "Встроенный планировщик включён — если прогонов нет, смотрите логи контейнера app на ошибки пересчёта."
-            : "Встроенный планировщик выключен (ENABLE_SCHEDULER=false) — это штатно для самохостинга: пересчёт должен дёргать системный крон хоста, задача /api/cron/recommendations (см. docs/SELF_HOSTING.md, §9.2). Проверьте на сервере: crontab -l | grep recommendations."}
+            ? (en ? "The built-in scheduler is on. If runs are missing, check the app container logs for errors." : "Встроенный планировщик включён — если прогонов нет, смотрите логи контейнера app на ошибки пересчёта.")
+            : (en ? "The built-in scheduler is off (ENABLE_SCHEDULER=false). On self-hosted installations, the host cron should call /api/cron/recommendations. See docs/SELF_HOSTING.md §9.2 and check the server with crontab -l | grep recommendations." : "Встроенный планировщик выключен (ENABLE_SCHEDULER=false) — это штатно для самохостинга: пересчёт должен дёргать системный крон хоста, задача /api/cron/recommendations (см. docs/SELF_HOSTING.md, §9.2). Проверьте на сервере: crontab -l | grep recommendations.")}
         </p>
       ) : (
         <p className="text-[11px] text-faint leading-relaxed">
-          Через {schedule.delayMinutes} мин после закрытия дневной свечи Binance ({closeUtc}) — чтобы
-          коллектор успел забрать уже закрытый бар. Биржа работает по UTC и на летнее/зимнее время не
-          переходит, поэтому момент пересчёта всегда один и тот же; сдвигается только его отображение
-          в вашем часовом поясе. Следующий: {fmtDateTime(schedule.nextRunAt)} ({untilLabel(schedule.nextRunAt)}).
+          {en ? "The scan starts" : "Через"} {schedule.delayMinutes} {en ? "min after the Binance daily candle closes (" : "мин после закрытия дневной свечи Binance ("}{closeUtc}{en ? ") so the collector can fetch the closed bar. Binance uses UTC all year. Only the displayed local time changes with daylight saving. Next run" : ") — чтобы коллектор успел забрать уже закрытый бар. Биржа работает по UTC и на летнее/зимнее время не переходит, поэтому момент пересчёта всегда один и тот же; сдвигается только его отображение в вашем часовом поясе. Следующий:"} {fmtDateTime(schedule.nextRunAt)} ({untilLabel(schedule.nextRunAt, en)}).
         </p>
       )}
     </div>
   );
 }
 
-const PHASE_LABELS: Record<RecomputePhase, string> = {
-  idle: "Ожидание",
-  fetching: "Загружаем свежие свечи с Binance",
-  listing: "Ищем пары с дневными свечами…",
-  scanning: "Считаем уровни и сигналы",
-  writing: "Записываем результат в базу",
-  done: "Готово",
-  error: "Ошибка",
-};
+function phaseLabel(phase: RecomputePhase, en: boolean): string {
+  const labels: Record<RecomputePhase, string> = {
+    idle: en ? "Idle" : "Ожидание",
+    fetching: en ? "Fetching fresh Binance candles" : "Загружаем свежие свечи с Binance",
+    listing: en ? "Finding pairs with daily candles…" : "Ищем пары с дневными свечами…",
+    scanning: en ? "Calculating levels and signals" : "Считаем уровни и сигналы",
+    writing: en ? "Saving results to the database" : "Записываем результат в базу",
+    done: en ? "Done" : "Готово",
+    error: en ? "Error" : "Ошибка",
+  };
+  return labels[phase];
+}
 
 // Почему уровни не дошли до выдачи. Полезно, когда список внезапно пустой:
 // сразу видно, какой именно критерий качества отсеял рынок.
 function RejectionBreakdown({ rejected }: { rejected: Record<string, number> }) {
+  const en = useI18n().locale === "en";
   const rows = Object.entries(rejected ?? {}).sort((a, b) => b[1] - a[1]);
   if (rows.length === 0) return null;
   return (
     <details className="text-[11px] text-faint">
-      <summary className="cursor-pointer hover:text-muted">Причины отсева уровней ({rows.length})</summary>
+      <summary className="cursor-pointer hover:text-muted">{en ? "Reasons for excluding levels (" : "Причины отсева уровней ("}{rows.length})</summary>
       <ul className="mt-1 space-y-0.5 pl-3">
         {rows.map(([reason, count]) => (
           <li key={reason}>
-            {rejectReasonLabel(reason)}: {count}
+            {rejectReasonLabel(reason, en)}: {count}
           </li>
         ))}
       </ul>
@@ -163,30 +165,45 @@ function RejectionBreakdown({ rejected }: { rejected: Record<string, number> }) 
  * свежие свечи» уже показан ниже.
  */
 function CollectorScanLine({ scan }: { scan: CollectorScan }) {
+  const en = useI18n().locale === "en";
   const pct = scan.total > 0 ? Math.min(100, Math.round((scan.done / scan.total) * 100)) : 0;
   return (
     <div className="border-t border-border pt-3 space-y-2">
       <div className="flex items-center justify-between gap-3 text-xs">
         <span className="flex items-center gap-2 font-medium">
           <RefreshCw size={13} className="animate-spin text-muted shrink-0" />
-          Коллектор качает дневные свечи с Binance
+          {en ? "Collector is downloading daily candles from Binance" : "Коллектор качает дневные свечи с Binance"}
         </span>
         <span className="text-muted tabular-nums shrink-0">
-          {scan.total > 0 ? `${scan.done} / ${scan.total} пар · ${pct}%` : "…"}
+          {scan.total > 0 ? (en ? `${scan.done} / ${scan.total} pairs · ${pct}%` : `${scan.done} / ${scan.total} пар · ${pct}%`) : "…"}
         </span>
       </div>
       <div className="h-1.5 w-full rounded-full bg-surface-2 overflow-hidden">
         <div className="h-full rounded-full bg-accent/60 transition-[width] duration-300" style={{ width: `${pct}%` }} />
       </div>
       <p className="text-[11px] text-faint">
-        Запущено не из админки — это плановая закачка самого коллектора. Пересчёт уровней по этим свечам
-        пойдёт по расписанию или по кнопке выше.
+        {en ? "The collector started this scheduled download. Levels will be recalculated on schedule or when you use the button above." : "Запущено не из админки — это плановая закачка самого коллектора. Пересчёт уровней по этим свечам пойдёт по расписанию или по кнопке выше."}
       </p>
     </div>
   );
 }
 
+function scanError(message: string, en: boolean) {
+  if (!en) return message;
+  switch (message) {
+    case "COLLECTOR_URL/COLLECTOR_METRICS_TOKEN не заданы":
+      return "COLLECTOR_URL/COLLECTOR_METRICS_TOKEN are not set";
+    case "таймаут ожидания коллектора":
+      return "collector request timed out";
+    case "неизвестно":
+      return "unknown reason";
+    default:
+      return message;
+  }
+}
+
 function ProgressBar({ progress }: { progress: Progress }) {
+  const en = useI18n().locale === "en";
   const { phase, processed, total, currentSymbol, levelsFound, candleScan } = progress;
   // Загрузка свечей — свой счётчик (пары, скачанные с биржи); анализ — свой.
   const fetching = phase === "fetching";
@@ -198,8 +215,8 @@ function ProgressBar({ progress }: { progress: Progress }) {
   return (
     <div className="border-t border-border pt-3 space-y-2">
       <div className="flex items-center justify-between gap-3 text-xs">
-        <span className={clsx("font-medium", phase === "error" ? "text-loss" : "text-fg")}>{PHASE_LABELS[phase]}</span>
-        <span className="text-muted tabular-nums">{max > 0 ? `${cur} / ${max} пар · ${pct}%` : "…"}</span>
+        <span className={clsx("font-medium", phase === "error" ? "text-loss" : "text-fg")}>{phaseLabel(phase, en)}</span>
+        <span className="text-muted tabular-nums">{max > 0 ? (en ? `${cur} / ${max} pairs · ${pct}%` : `${cur} / ${max} пар · ${pct}%`) : "…"}</span>
       </div>
 
       <div className="h-2 w-full rounded-full bg-surface-2 overflow-hidden">
@@ -213,24 +230,23 @@ function ProgressBar({ progress }: { progress: Progress }) {
       </div>
 
       <div className="flex items-center justify-between gap-3 text-[11px] text-faint">
-        <span className="truncate">{currentSymbol ? `Сейчас: ${currentSymbol}` : " "}</span>
-        <span className="tabular-nums shrink-0">Найдено уровней: {levelsFound}</span>
+        <span className="truncate">{currentSymbol ? (en ? `Current symbol: ${currentSymbol}` : `Сейчас: ${currentSymbol}`) : " "}</span>
+        <span className="tabular-nums shrink-0">{en ? "Levels found:" : "Найдено уровней:"} {levelsFound}</span>
       </div>
 
       {candleScan?.skippedReason && (
         <div className="text-[11px] text-loss">
-          Свечи с биржи обновить не удалось ({candleScan.skippedReason}) — посчитано по тому, что уже было в базе.
+          {en ? "Could not refresh exchange candles (" : "Свечи с биржи обновить не удалось ("}{scanError(candleScan.skippedReason, en)}{en ? "). Existing candles were used." : ") — посчитано по тому, что уже было в базе."}
         </div>
       )}
 
-      {phase === "error" && progress.error && <div className="text-xs text-loss">Ошибка: {progress.error}</div>}
+      {phase === "error" && progress.error && <div className="text-xs text-loss">{en ? "Error:" : "Ошибка:"} {scanError(progress.error, en)}</div>}
       {phase === "done" && progress.result && (
         <div className="space-y-1.5">
           <div className="text-[11px] text-faint">
-            {candleScan && !candleScan.skippedReason && <>Свечей обновлено по {candleScan.done} парам · </>}
-            Пар просканировано: {progress.result.symbolsScanned} · прошло фильтр качества:{" "}
-            {progress.result.candidates} · попало в выдачу: {progress.result.levelsWritten} · отброшено
-            нейтральных: {progress.result.neutralSkipped}
+            {candleScan && !candleScan.skippedReason && <>{en ? "Updated candles for" : "Свечей обновлено по"} {candleScan.done} {en ? "pairs ·" : "парам ·"} </>}
+            {en ? "Pairs scanned:" : "Пар просканировано:"} {progress.result.symbolsScanned} {en ? "· passed quality checks:" : "· прошло фильтр качества:"}{" "}
+            {progress.result.candidates} {en ? "· published:" : "· попало в выдачу:"} {progress.result.levelsWritten} {en ? "· neutral setups excluded:" : "· отброшено нейтральных:"} {progress.result.neutralSkipped}
           </div>
           <RejectionBreakdown rejected={progress.result.rejected} />
         </div>
@@ -243,8 +259,16 @@ type FeatureValue = { enabled: boolean; maxDistanceAtr: number; minFalseBreakout
 
 // Числовые настройки фичи, которые правятся прямо на этой странице.
 const NUMERIC_FIELDS = [
-  { key: "maxDistanceAtr" as const, step: "0.1", min: "0.1" },
-  { key: "minFalseBreakoutAgeDays" as const, step: "1", min: "1" },
+  {
+    key: "maxDistanceAtr" as const, step: "0.1", min: "0.1",
+    label: "Расстояние до уровня, ATR", english: "Max distance to level (ATR)",
+    help: "Maximum distance from the current price in daily ATR units. Larger values include more distant levels. Suggested range 1–2.",
+  },
+  {
+    key: "minFalseBreakoutAgeDays" as const, step: "1", min: "1",
+    label: "Минимальный возраст уровня, дней", english: "Minimum level age (days)",
+    help: "Minimum age for false breakouts. Count from the last touch for a single bar or from level formation for a two-bar setup. Suggested range 10–30 days.",
+  },
 ];
 type FeatureRow = { key: string; fieldHelp: Record<string, string>; value: FeatureValue };
 type AccessFeatureRow = { key: string; value: { enabled: boolean } };
@@ -266,17 +290,18 @@ function Switch({ on, disabled, onClick }: { on: boolean; disabled?: boolean; on
   );
 }
 
-function agoLabel(iso: string | null): string {
-  if (!iso) return "ещё не считалось";
+function agoLabel(iso: string | null, en: boolean): string {
+  if (!iso) return en ? "no runs yet" : "ещё не считалось";
   const ms = Date.now() - Date.parse(iso);
   const sec = Math.max(0, Math.round(ms / 1000));
-  if (sec < 60) return `${sec}с назад`;
-  if (sec < 3600) return `${Math.round(sec / 60)}мин назад`;
-  if (sec < 86400) return `${Math.round(sec / 3600)}ч назад`;
-  return `${Math.round(sec / 86400)}д назад`;
+  if (sec < 60) return en ? `${sec}s ago` : `${sec}с назад`;
+  if (sec < 3600) return en ? `${Math.round(sec / 60)} min ago` : `${Math.round(sec / 60)}мин назад`;
+  if (sec < 86400) return en ? `${Math.round(sec / 3600)} h ago` : `${Math.round(sec / 3600)}ч назад`;
+  return en ? `${Math.round(sec / 86400)} d ago` : `${Math.round(sec / 86400)}д назад`;
 }
 
 export default function AdminRecommendations() {
+  const en = useI18n().locale === "en";
   const [status, setStatus] = useState<Status | null>(null);
   const [feature, setFeature] = useState<FeatureRow | null>(null);
   const [publicAccess, setPublicAccess] = useState<AccessFeatureRow | null>(null);
@@ -286,41 +311,57 @@ export default function AdminRecommendations() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadStatus = useCallback(async () => {
-    const res = await fetch("/api/admin/recommendations", { cache: "no-store" });
-    if (res.ok) setStatus(await res.json());
-  }, []);
-
   const running = status?.progress?.running ?? false;
-  // Закачка на коллекторе, начатая не отсюда: её тоже нужно показывать живьём.
   const collectorScanning = (status?.collectorScan?.running ?? false) && !running;
-
-  // Пока что-то идёт — опрашиваем статус, чтобы двигать прогресс. Свою работу
-  // опрашиваем часто, чужую закачку — реже: она длится минуты, а каждый такой
-  // запрос дополнительно дёргает коллектор.
+  const initial = !status;
+  // Первый запрос одноразовый. В процессе пересчёта статус обновляется раз
+  // в секунду, при плановой загрузке коллектора — раз в пять секунд.
   useEffect(() => {
-    if (!running && !collectorScanning) return;
-    return startVisiblePolling(loadStatus, running ? 1000 : 5000, false);
-  }, [running, collectorScanning, loadStatus]);
-
-  const loadFeature = useCallback(async () => {
-    const res = await fetch("/api/admin/features", { cache: "no-store" });
-    if (res.ok) {
-      const rows = (await res.json()).features ?? [];
-      const row = rows.find((r: FeatureRow) => r.key === "tradeRecommendations");
-      if (row) {
-        setFeature(row);
-        setDrafts(Object.fromEntries(NUMERIC_FIELDS.map((f) => [f.key, String(row.value[f.key])])));
-      }
-      const publicAccessRow = rows.find((r: AccessFeatureRow) => r.key === "tradeRecommendationsPublicAccess");
-      if (publicAccessRow) setPublicAccess(publicAccessRow);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const loadStatus = async () => {
+      const res = await fetch("/api/admin/recommendations", { cache: "no-store", signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const snapshot = await res.json();
+      if (!signal.aborted) setStatus(snapshot);
+    };
+    if (initial) {
+      void loadStatus().catch((e) => {
+        if (!signal.aborted) setError(e.message);
+      });
     }
-  }, []);
+    const stop = running || collectorScanning
+      ? startVisiblePolling(loadStatus, running ? 1000 : 5000, false)
+      : undefined;
+    return () => {
+      controller.abort();
+      stop?.();
+    };
+  }, [initial, running, collectorScanning]);
 
   useEffect(() => {
-    loadStatus();
-    loadFeature();
-  }, [loadStatus, loadFeature]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch("/api/admin/features", { cache: "no-store", signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then(({ features = [] }) => {
+        if (signal.aborted) return;
+        const row = features.find((r: FeatureRow) => r.key === "tradeRecommendations");
+        if (row) {
+          setFeature(row);
+          setDrafts(Object.fromEntries(NUMERIC_FIELDS.map((f) => [f.key, String(row.value[f.key])])));
+        }
+        const access = features.find((r: AccessFeatureRow) => r.key === "tradeRecommendationsPublicAccess");
+        if (access) setPublicAccess(access);
+      })
+      .catch((e) => {
+        if (!signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, []);
 
   // POST только СТАРТУЕТ пересчёт (202) и сразу возвращает управление —
   // дальше картинку двигает поллинг GET-статуса выше.
@@ -332,7 +373,7 @@ export default function AdminRecommendations() {
       const body = await res.json().catch(() => null);
       if (res.ok || res.status === 202 || res.status === 409) {
         if (body) setStatus(body as Status);
-        if (res.status === 409) setError("Пересчёт уже идёт — показан прогресс текущего.");
+        if (res.status === 409) setError(en ? "Recalculation is already running. Current progress is shown." : "Пересчёт уже идёт — показан прогресс текущего.");
       } else {
         setError((body as { error?: string } | null)?.error ?? `HTTP ${res.status}`);
       }
@@ -414,12 +455,12 @@ export default function AdminRecommendations() {
       <div className="card p-4 space-y-3">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-sm font-medium">Текущая картина дня</div>
+            <div className="text-sm font-medium">{en ? "Today’s overview" : "Текущая картина дня"}</div>
             <p className="text-xs text-muted mt-1">
-              Последний пересчёт: {agoLabel(status?.lastComputedAt ?? null)}
+              {en ? "Last recalculation:" : "Последний пересчёт:"} {agoLabel(status?.lastComputedAt ?? null, en)}
               {status?.lastComputedAt && <> ({fmtDateTime(status.lastComputedAt)})</>}
               {status?.lastCandlesTo && (
-                <> · свечи по {new Date(status.lastCandlesTo).toLocaleDateString("ru-RU")}</>
+                <> {en ? "· candles through" : "· свечи по"} {new Date(status.lastCandlesTo).toLocaleDateString(en ? "en-US" : "ru-RU")}</>
               )}
             </p>
           </div>
@@ -429,11 +470,11 @@ export default function AdminRecommendations() {
             className="input-base px-3 py-1.5 text-sm hover:border-border-strong disabled:opacity-50 flex items-center gap-2 shrink-0"
           >
             <RefreshCw size={14} className={busy || running ? "animate-spin" : ""} />
-            {running ? "Идёт пересчёт…" : "Пересчитать сейчас"}
+            {running ? (en ? "Recalculating…" : "Идёт пересчёт…") : (en ? "Recalculate now" : "Пересчитать сейчас")}
           </button>
         </div>
 
-        {error && <div className="text-xs text-loss">Ошибка: {error}</div>}
+        {error && <div className="text-xs text-loss">{en ? "Error:" : "Ошибка:"} {error}</div>}
 
         {status?.schedule && <ScheduleCard schedule={status.schedule} />}
 
@@ -443,32 +484,24 @@ export default function AdminRecommendations() {
 
         <div className="flex flex-wrap gap-4 text-sm border-t border-border pt-3">
           <span className="text-muted">
-            Уровней: <span className="text-fg font-medium">{status?.total ?? "—"}</span>
+            {en ? "Levels:" : "Уровней:"} <span className="text-fg font-medium">{status?.total ?? "—"}</span>
           </span>
           <span className="text-muted">
-            Пар: <span className="text-fg font-medium">{status?.symbolsCovered ?? "—"}</span>
+            {en ? "Pairs:" : "Пар:"} <span className="text-fg font-medium">{status?.symbolsCovered ?? "—"}</span>
           </span>
-          <span className="text-muted">Пробой: {breakout}</span>
-          <span className="text-muted">Ложный пробой: {falseBreakout}</span>
-          <span className="text-muted">ЛП2Б: {falseBreakout2b}</span>
+          <span className="text-muted">{en ? "Breakouts:" : "Пробой:"} {breakout}</span>
+          <span className="text-muted">{en ? "False breakouts:" : "Ложный пробой:"} {falseBreakout}</span>
+          <span className="text-muted">{en ? "Two-bar false breakouts:" : "ЛП2Б:"} {falseBreakout2b}</span>
           <span className="flex items-center gap-1 text-profit">
-            <TrendingUp size={14} /> Лонг: {longs}
+            <TrendingUp size={14} /> {en ? "Long:" : "Лонг:"} {longs}
           </span>
           <span className="flex items-center gap-1 text-loss">
-            <TrendingDown size={14} /> Шорт: {shorts}
+            <TrendingDown size={14} /> {en ? "Short:" : "Шорт:"} {shorts}
           </span>
         </div>
 
         <p className="text-[11px] text-faint">
-          Пересчёт сначала просит collector скачать с Binance свежие дневные свечи по всем бессрочным
-          USDT-контрактам — крипта плюс tradfi (золото, серебро, акции). Список пар каждый раз берётся с
-          биржи заново, поэтому новые листинги попадают в скан сразу (~12 мин: биржа опрашивается
-          последовательно, с паузой между парами). И только потом
-          анализирует уровни. Анализ идёт по последнему ЗАКРЫТОМУ дню — сегодняшний, ещё формирующийся бар
-          отбрасывается. В выдачу попадают все «готовые»
-          уровни без ограничения по количеству: вчерашний день закрылся вплотную к уровню, слева нет распила
-          и глубоких ложных пробоев, за уровнем пусто, есть запас хода. На инструмент — ровно один, самый
-          сильный сетап. Нейтральные сетапы (факторов «за» и «против» поровну) не пишутся.
+          {en ? "The collector refreshes the list of Binance USDT perpetuals and downloads daily candles for crypto, gold, silver and stocks. Sequential requests take about 12 minutes. The analysis uses the last completed day and excludes the current candle. It selects the strongest qualifying setup per instrument, with no overall limit. Levels are checked for repeated crossings, deep false breakouts, recent trading beyond the level and room to move. Setups with equal support for both outcomes are excluded." : "Пересчёт сначала просит collector скачать с Binance свежие дневные свечи по всем бессрочным USDT-контрактам — крипта плюс tradfi (золото, серебро, акции). Список пар каждый раз берётся с биржи заново, поэтому новые листинги попадают в скан сразу (~12 мин: биржа опрашивается последовательно, с паузой между парами). И только потом анализирует уровни. Анализ идёт по последнему ЗАКРЫТОМУ дню — сегодняшний, ещё формирующийся бар отбрасывается. В выдачу попадают все «готовые» уровни без ограничения по количеству: вчерашний день закрылся вплотную к уровню, слева нет распила и глубоких ложных пробоев, за уровнем пусто, есть запас хода. На инструмент — ровно один, самый сильный сетап. Нейтральные сетапы (факторов «за» и «против» поровну) не пишутся."}
         </p>
       </div>
 
@@ -477,11 +510,11 @@ export default function AdminRecommendations() {
         <div className="card p-4 space-y-3">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <div className="text-sm font-medium">Раздел «Рекомендации» — общий выключатель</div>
+              <div className="text-sm font-medium">{en ? "Recommendations — master switch" : "Раздел «Рекомендации» — общий выключатель"}</div>
               <p className="text-xs text-muted mt-1">
                 {feature.value.enabled
-                  ? "Включено — пункт меню и API доступны (если ниже разрешён публичный доступ)."
-                  : "Выключено — пункт меню и API скрыты у ВСЕХ, включая админа."}
+                  ? (en ? "Enabled. The menu and API are available subject to the access setting below." : "Включено — пункт меню и API доступны (если ниже разрешён публичный доступ).")
+                  : (en ? "Disabled. The menu and API are hidden for everyone, including administrators." : "Выключено — пункт меню и API скрыты у ВСЕХ, включая админа.")}
               </p>
             </div>
             <Switch on={feature.value.enabled} disabled={busy} onClick={toggleEnabled} />
@@ -490,11 +523,11 @@ export default function AdminRecommendations() {
           {publicAccess && (
             <div className="border-t border-border pt-3 flex items-center justify-between gap-4">
               <div>
-                <div className="text-sm font-medium">Доступ для обычных пользователей</div>
+                <div className="text-sm font-medium">{en ? "Access for regular users" : "Доступ для обычных пользователей"}</div>
                 <p className="text-xs text-muted mt-1">
                   {publicAccess.value.enabled
-                    ? "Включено — раздел виден всем пользователям."
-                    : "Выключено — пункт меню и данные скрыты у обычных пользователей; админ видит раздел как обычно."}
+                    ? (en ? "Enabled. All users can see this section." : "Включено — раздел виден всем пользователям.")
+                    : (en ? "Disabled. Only administrators can see the menu and data." : "Выключено — пункт меню и данные скрыты у обычных пользователей; админ видит раздел как обычно.")}
                 </p>
               </div>
               <Switch on={publicAccess.value.enabled} disabled={busy} onClick={togglePublicAccess} />
@@ -504,15 +537,15 @@ export default function AdminRecommendations() {
           {NUMERIC_FIELDS.map((field) => (
             <div key={field.key} className="border-t border-border pt-3 flex items-start justify-between gap-4">
               <div className="min-w-0">
-                <div className="text-xs font-medium">{field.key}</div>
+                <div className="text-xs font-medium">{en ? field.english : field.label}</div>
                 <p className="text-[11px] text-faint mt-0.5 leading-relaxed max-w-md">
-                  {feature.fieldHelp[field.key]}
+                  {en ? field.help : feature.fieldHelp[field.key]}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <input
                   type="number"
-                  aria-label={field.key}
+                  aria-label={en ? field.english : field.label}
                   step={field.step}
                   min={field.min}
                   className="w-24 input-base px-2 py-1 text-sm"
@@ -524,12 +557,12 @@ export default function AdminRecommendations() {
                   disabled={savingConfig}
                   className="input-base px-3 py-1.5 text-sm hover:border-border-strong disabled:opacity-50"
                 >
-                  Сохранить
+                  {en ? "Save" : "Сохранить"}
                 </button>
               </div>
             </div>
           ))}
-          {saved && <span className="text-xs text-profit">Сохранено — вступит в силу со следующего пересчёта.</span>}
+          {saved && <span className="text-xs text-profit">{en ? "Saved. Changes take effect at the next recalculation." : "Сохранено — вступит в силу со следующего пересчёта."}</span>}
         </div>
       )}
     </div>

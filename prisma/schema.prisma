@@ -228,6 +228,7 @@ model Trade {
   // считалось в БРАУЗЕРЕ: на каждый клик «Посчитать» страница «Аналитика»
   // делала до maxTrades запросов к публичному API биржи за свечами и ничего
   // не сохраняла — следующий клик повторял всё заново.
+  isDemo      Boolean         @default(false) // trade contains generated fills, never use exchange candles
   mfePct      Float? // максимальный ход в пользу сделки, % от входа
   maePct      Float? // максимальная просадка, % от входа
   capturedPct Float? // сколько из благоприятного хода забрал реальный выход

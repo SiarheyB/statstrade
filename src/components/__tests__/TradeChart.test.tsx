@@ -140,4 +140,10 @@ describe('TradeChart', () => {
     const svg = document.querySelector('svg');
     expect(svg).toBeInTheDocument();
   });
+
+  it("labels generated candles without requesting exchange data", async () => {
+    await act(async () => { render(<TradeChart trade={{ ...mockTrade, id: "demo-model", isDemo: true }} />); });
+    expect(screen.getByText("trades.chart.simulated")).toBeInTheDocument();
+    expect(mockFetch.mock.calls.some(([url]) => url.includes("/api/trade-chart"))).toBe(false);
+  });
 });

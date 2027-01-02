@@ -16,6 +16,17 @@ describe("i18n dictionaries parity", () => {
     expect(ru.filter((k) => !en.includes(k))).toEqual([]);
   });
 
+  it("uses the same interpolation variables in both languages", () => {
+    const variables = (text: string) => (text.match(/\{[a-zA-Z0-9_]+\}/g) ?? []).sort();
+    for (const key of en) {
+      expect(variables(dictionaries.en[key]), key).toEqual(variables(dictionaries.ru[key]));
+    }
+  });
+
+  it("does not leave Cyrillic text in the English interface dictionary", () => {
+    expect(en.filter(key => /[а-яё]/i.test(dictionaries.en[key]))).toEqual([]);
+  });
+
   it("no key is left empty", () => {
     for (const [locale, dict] of Object.entries(dictionaries)) {
       const empty = Object.entries(dict)

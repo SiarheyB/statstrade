@@ -163,8 +163,23 @@ describe('auth', () => {
   });
 
   describe('token-version отзыв сессий', () => {
-    // versionCache — module-level, живёт между тестами; у каждого теста свой
-    // userId, чтобы кэш одного не влиял на другой.
+    it("проверяет новую версию в БД без ожидания истечения кэша", async () => {
+      const session = { userId: "password-change", email: "change@example.test" };
+      findUnique.mockResolvedValue({ tokenVersion: 0 });
+      const old = await signSession(session);
+      expect(await verifySession(old)).not.toBeNull();
+      findUnique.mockResolvedValue({ tokenVersion: 1 });
+      expect(await verifySession(await signSession(session, 1))).not.toBeNull();
+      expect(await verifySession(old)).toBeNull();
+      expect(await verifySession(await signSession(session, 2))).toBeNull();
+    });
+
+    it("sees version changes made in another process on the next request", async () => {
+      const session = await signSession({ userId: "remote", email: "r@example.test" });
+      findUnique.mockResolvedValueOnce({ tokenVersion: 0 }).mockResolvedValueOnce({ tokenVersion: 1 });
+      expect(await verifySession(session)).not.toBeNull();
+      expect(await verifySession(session)).toBeNull();
+    });
     it('verifySession возвращает null, если v токена != текущей версии', async () => {
       findUnique.mockResolvedValue({ tokenVersion: 5 });
       const token = await signSession({ userId: 'tv-a', email: 'a@b.com' }, 0);

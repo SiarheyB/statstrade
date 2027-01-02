@@ -1278,31 +1278,6 @@ async function backfillRollup() {
   }
 }
 
-// Бэкафилл rollup ленты из сырого ObTrade. Нужен, чтобы дельта/CVD работали на
-// уже накопленной истории сразу после деплоя, а не только на новых данных.
-// Поле trades у старых строк = 0 (счётчик печатей появился вместе с этой
-// таблицей), поэтому «скорость ленты» на исторических окнах будет нулевой,
-// пока не наберутся свежие минуты — раньше она там показывала не ноль, а
-// бессмысленную константу (частоту опроса коллектора).
-async function backfillTradeRollup() {
-  try {
-    const { rows } = await pool.query(`SELECT 1 FROM "ObTradeRollup" LIMIT 1`);
-    if (rows.length > 0) return;
-    console.log("[rollup] бэкафилл ленты из ObTrade…");
-    await pool.query(
-      `INSERT INTO "ObTradeRollup" ("symbol","exchange","bucket","buyVol","sellVol","trades")
-       SELECT "symbol", "exchange", date_trunc('minute', "t"),
-              SUM("buyVol"), SUM("sellVol"), COALESCE(SUM("trades"), 0)::int
-       FROM "ObTrade"
-       GROUP BY "symbol", "exchange", date_trunc('minute', "t")
-       ON CONFLICT ("symbol","exchange","bucket") DO NOTHING`,
-    );
-    console.log("[rollup] бэкафилл ленты завершён");
-  } catch (err) {
-    console.error(`[rollup] бэкафилл ленты ошибка: ${err.message}`);
-  }
-}
-
 // Каскад агрегатов стакана (час и сутки поверх минутного rollup, часовой
 // футпринт поверх пятиминутного) живёт в ./cascade.mjs — там же разобрано,
 // почему границы периодов обязаны быть целыми и почему обрезка идёт в UTC.
@@ -1393,29 +1368,6 @@ async function vacuumStaleTable() {
   }
 }
 
-
-// Бэкафилл rollup футпринта из сырого ObFootprint — чтобы кластеры работали на
-// уже накопленной истории сразу после деплоя.
-async function backfillFootprintRollup() {
-  try {
-    const { rows } = await pool.query(`SELECT 1 FROM "ObFootprintRollup" LIMIT 1`);
-    if (rows.length > 0) return;
-    console.log("[rollup] бэкафилл футпринта из ObFootprint…");
-    await pool.query(
-      `INSERT INTO "ObFootprintRollup" ("symbol","exchange","bucket","price","buyVol","sellVol")
-       SELECT "symbol", "exchange",
-              to_timestamp(floor(extract(epoch from "t") / 300) * 300),
-              "price", SUM("buyVol"), SUM("sellVol")
-       FROM "ObFootprint"
-       GROUP BY "symbol", "exchange",
-                to_timestamp(floor(extract(epoch from "t") / 300) * 300), "price"
-       ON CONFLICT ("symbol","exchange","bucket","price") DO NOTHING`,
-    );
-    console.log("[rollup] бэкафилл футпринта завершён");
-  } catch (err) {
-    console.error(`[rollup] бэкафилл футпринта ошибка: ${err.message}`);
-  }
-}
 
 if (isMain) {
 server.listen(cfg.port, () => console.log(`[health] http://0.0.0.0:${cfg.port}/health`));

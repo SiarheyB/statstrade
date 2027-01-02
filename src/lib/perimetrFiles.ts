@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 
 // Установщики «Периметра» лежат на хосте в /srv/perimetr/files (их отдаёт nginx,
 // см. deploy/nginx/nginx.conf) и проброшены в app только на чтение. Приложение
@@ -51,4 +52,24 @@ export async function latestPerimetr(platform: PerimetrPlatform): Promise<{ file
     // папки нет (локальная разработка) или нет прав — запасной вариант ниже
   }
   return { file: `Perimetr-latest-${platform === "mac" ? "arm64.dmg" : platform === "windows" ? "windows.exe" : "android.apk"}`, version: null };
+}
+
+// На странице показываем только реально опубликованные сборки. Старые
+// установки могут использовать симлинки Perimetr-latest-* вместо версий.
+export async function availablePerimetr(): Promise<PerimetrPlatform[]> {
+  try {
+    const names = await readdir(/* turbopackIgnore: true */ DIR);
+    const platforms = Object.keys(SUFFIX) as PerimetrPlatform[];
+    const available = await Promise.all(platforms.map(async platform => {
+      const file = pickLatest(names, platform)?.file ?? "Perimetr-latest-" + SUFFIX[platform];
+      if (!names.includes(file)) return false;
+      // stat следует по ссылке. Битый симлинк и каталог не являются сборками.
+      const path = join(/* turbopackIgnore: true */ DIR, file);
+      const info = await stat(/* turbopackIgnore: true */ path).catch(() => null);
+      return info?.isFile() && info.size > 0;
+    }));
+    return platforms.filter((_, i) => available[i]);
+  } catch {
+    return [];
+  }
 }

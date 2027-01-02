@@ -1,4 +1,5 @@
 import { prisma } from "./db";
+import { DEMO_TRADE_ID_PREFIX } from "./analytics/demoCandles";
 import { reconstructTrades } from "./analytics/positions";
 import { rebuildAccountTrades } from "./analytics/materialize";
 import type { FillInput } from "./analytics/types";
@@ -97,9 +98,9 @@ export function generateDemoFills(
     const notional = 200 + Math.random() * 2300;
     const amount = notional / entryPrice;
 
-    const entryTime = new Date(now - Math.random() * lookbackDays * 24 * 3600 * 1000);
     const holdMs = (5 + Math.random() * 60 * 24) * 60 * 1000; // 5 min .. 60h
-    const exitTime = new Date(entryTime.getTime() + holdMs);
+    const exitTime = new Date(now - Math.random() * Math.max(0, lookbackDays * 86_400_000 - holdMs));
+    const entryTime = new Date(exitTime.getTime() - holdMs);
 
     const entryCost = entryPrice * amount;
     const exitCost = exitPrice * amount;
@@ -110,7 +111,7 @@ export function generateDemoFills(
     rows.push({
       accountId,
       exchange,
-      tradeId: `demo-${i}-open-${counter++}`,
+      tradeId: `${DEMO_TRADE_ID_PREFIX}${i}-open-${counter++}`,
       orderId: `demo-o-${i}-open`,
       symbol,
       base: sym.base,
@@ -131,7 +132,7 @@ export function generateDemoFills(
     rows.push({
       accountId,
       exchange,
-      tradeId: `demo-${i}-close-${counter++}`,
+      tradeId: `${DEMO_TRADE_ID_PREFIX}${i}-close-${counter++}`,
       orderId: `demo-o-${i}-close`,
       symbol,
       base: sym.base,
@@ -154,7 +155,7 @@ export function generateDemoFills(
 
 // Все демо-филлы помечены этим префиксом в tradeId — по нему же их потом
 // находит откат. Настоящие филлы бирж такой id не получают.
-export const DEMO_TRADE_ID_PREFIX = "demo-";
+export { DEMO_TRADE_ID_PREFIX };
 
 const DEMO_FILL_WHERE = { tradeId: { startsWith: DEMO_TRADE_ID_PREFIX } } as const;
 

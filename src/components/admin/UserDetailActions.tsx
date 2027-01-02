@@ -1,5 +1,6 @@
 "use client";
 
+import { adminError } from "@/components/admin/adminLabels";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound, Trash2 } from "lucide-react";
@@ -18,7 +19,7 @@ export default function UserDetailActions({
   has2fa: boolean;
 }) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [busy, setBusy] = useState(false);
 
   async function reset2fa() {
@@ -31,7 +32,7 @@ export default function UserDetailActions({
         body: JSON.stringify({ id, action: "reset2fa" }),
       });
       const json = await res.json();
-      if (!res.ok) alert(json.error ?? t("admin.users.error"));
+      if (!res.ok) alert(adminError(locale, json.error, t("admin.users.error")));
       else router.refresh();
     } finally {
       setBusy(false);
@@ -45,7 +46,7 @@ export default function UserDetailActions({
       const res = await fetch(`/api/admin/users?id=${id}`, { method: "DELETE" });
       const json = await res.json();
       if (!res.ok) {
-        alert(json.error ?? t("admin.users.error"));
+        alert(adminError(locale, json.error, t("admin.users.error")));
         setBusy(false);
       } else {
         router.push("/admin/users");

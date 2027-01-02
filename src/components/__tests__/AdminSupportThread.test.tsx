@@ -148,3 +148,5 @@ describe('AdminSupportThread', () => {
     expect(link).toHaveAttribute('href', '/admin/support');
   });
 });
+
+vi.mock("@/lib/i18n/provider", () => ({ useI18n: () => ({ locale: "ru" }) }));
